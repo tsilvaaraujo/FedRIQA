@@ -20,9 +20,11 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.0"]
+preprocess = ["opencv-python-headless>=4.5"]
 
 [project.scripts]
 riqa-train = "riqa.train:main"
+riqa-preprocess = "riqa.preprocess:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/riqa"]

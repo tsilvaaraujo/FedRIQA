@@ -1,4 +1,4 @@
-# RIQA — Federated & Explainable Retinal Image Quality Assessment
+# FedRIQA — Federated Retinal Image Quality Assessment
 
 Reproduction of the **MCF-Net** fundus quality model (three DenseNet-121 branches
 over RGB/HSV/LAB, fused to a Good/Usable/Reject decision) packaged for two uses:
@@ -10,9 +10,9 @@ over RGB/HSV/LAB, fused to a Good/Usable/Reject decision) packaged for two uses:
    `riqa.federated`, so FedAvg / FedProx run on MCF-Net with EnerFL energy
    profiling.
 
-This is Stage 2 of the CBMS 2027 *"RIQA federado e explicável"* project: the
-EyeQ anchor, general head only. Attribute heads, taxonomy harmonisation, masked
-aggregation and the multi-dataset clients (BRSET/DeepDRiD/MSHF) come later.
+This is Stage 2 of the CBMS 2027 **FedRIQA** project: the EyeQ anchor, general
+head only. Attribute heads, taxonomy harmonisation, masked aggregation and the
+multi-dataset clients (BRSET/DeepDRiD/MSHF) come later.
 
 ## Design choices
 
@@ -40,7 +40,33 @@ src/riqa/
   engine.py      # train_one_epoch / evaluate (pure torch; optional FedProx term)
   federated.py   # adapters for enerfl-benchmarking (no Flower import)
   train.py       # standalone centralised CLI
+  fundus_prep.py # EyeQ FOV crop (vendored; OpenCV)
+  preprocess.py  # offline preprocessing CLI (raw -> processed PNGs + filtered CSV)
 ```
+
+## Preprocessing (raw fundus images → processed images)
+
+The training code reads the **processed** EyeQ images (square, field-of-view
+cropped, 800×800 PNG). EyeQ builds those offline from the raw EyePACS `.jpeg`
+images, and the `*.filtered.csv` label files are exactly the list of images that
+preprocessed successfully. Run this once per split when you only have the raw
+images (requires the `preprocess` extra, which pulls in OpenCV):
+
+```bash
+pip install -e ".[preprocess]"
+python -m riqa.preprocess process \
+  --raw-dir /data/EyeQ/original_img/train --out-dir /data/EyeQ/train \
+  --csv /data/EyeQ/Label_EyeQ_train.csv \
+  --filtered-csv /data/EyeQ/Label_EyeQ_train.filtered.csv
+python -m riqa.preprocess process \
+  --raw-dir /data/EyeQ/original_img/test --out-dir /data/EyeQ/test \
+  --csv /data/EyeQ/Label_EyeQ_test.csv \
+  --filtered-csv /data/EyeQ/Label_EyeQ_test.filtered.csv
+```
+
+This reproduces EyeQ's FOV crop (`process_without_gb`, no Gaussian-blur
+subtraction) + resize, and writes the filtered label CSVs the training step
+consumes. `filter-csv` is also available as a standalone subcommand.
 
 ## Standalone training
 
@@ -58,7 +84,7 @@ Add as a submodule and let the benchmark import it:
 
 ```bash
 cd enerfl-benchmarking
-git submodule add <riqa-repo-url> riqa
+git submodule add -b main https://github.com/tsilvaaraujo/FedRIQA.git riqa
 ```
 
 The benchmark's `client.py` / `server.py` route `MODEL_NAME=MCF-Net` +
