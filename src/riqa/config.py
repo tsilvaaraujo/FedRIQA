@@ -1,0 +1,95 @@
+"""Hyperparameters and data paths for RIQA, defaulting to Eduardo's tuned recipe.
+
+A single ``RiqaConfig`` drives both standalone (centralised) training and the
+federated client, so the two paths share one source of truth. Values default to
+``Main_EyeQuality_tuned_parallel.py`` (SGD-nesterov, lr 0.004, cosine+warmup,
+etc.). ``from_mapping`` accepts Flower ``run_config`` keys (``riqa.lr`` ...);
+data paths fall back to environment variables (which vary per cluster node).
+"""
+import os
+from dataclasses import dataclass, field, fields
+from typing import List, Mapping, Optional
+
+LABEL_IDX = ["Good", "Usable", "Reject"]
+
+
+def _as_loss_w(value) -> List[float]:
+    if isinstance(value, str):
+        value = [v for v in value.replace(",", " ").split() if v]
+    return [float(v) for v in value]
+
+
+@dataclass
+class RiqaConfig:
+    # --- model ---
+    n_classes: int = 3
+    pretrained: bool = True
+
+    # --- optimisation (Eduardo's tuned values) ---
+    lr: float = 0.004
+    momentum: float = 0.9
+    weight_decay: float = 1e-4
+    nesterov: bool = True
+    batch_size: int = 4
+    loss_w: List[float] = field(default_factory=lambda: [0.1, 0.1, 0.1, 0.1, 0.6])
+    class_weighted: bool = False
+
+    # --- schedule (used by standalone training) ---
+    epochs: int = 60
+    warmup_epochs: int = 5
+    lr_scheduler: str = "cosine"  # cosine | step | none
+    lr_step_size: int = 40
+    lr_gamma: float = 0.1
+
+    # --- federated: local work per round ---
+    local_epochs: int = 1
+
+    # --- data ---
+    crop_size: int = 224
+    num_workers: int = 4
+    seed: int = 0
+    image_root: Optional[str] = None  # dir holding train/ and test/ subdirs
+    train_csv: Optional[str] = None
+    test_csv: Optional[str] = None
+    train_images_dir: Optional[str] = None
+    test_images_dir: Optional[str] = None
+
+    def __post_init__(self):
+        self.loss_w = _as_loss_w(self.loss_w)
+        self._resolve_paths()
+
+    def _resolve_paths(self):
+        root = self.image_root or os.environ.get("EYEQ_IMAGES_ROOT")
+        self.train_images_dir = (
+            self.train_images_dir
+            or os.environ.get("EYEQ_TRAIN_IMAGES_DIR")
+            or (os.path.join(root, "train") if root else None)
+        )
+        self.test_images_dir = (
+            self.test_images_dir
+            or os.environ.get("EYEQ_TEST_IMAGES_DIR")
+            or (os.path.join(root, "test") if root else None)
+        )
+        self.train_csv = self.train_csv or os.environ.get("EYEQ_TRAIN_CSV")
+        self.test_csv = self.test_csv or os.environ.get("EYEQ_TEST_CSV")
+
+    @property
+    def label_idx(self) -> List[str]:
+        return LABEL_IDX[: self.n_classes]
+
+    @classmethod
+    def from_mapping(cls, mapping: Optional[Mapping] = None, prefix: str = "riqa.") -> "RiqaConfig":
+        """Build from a flat mapping (e.g. Flower ``run_config``).
+
+        Reads keys ``{prefix}{field}`` with ``-`` or ``_`` between words, so both
+        ``riqa.weight-decay`` and ``riqa.weight_decay`` work. Unknown keys are
+        ignored; missing keys keep their default.
+        """
+        mapping = dict(mapping or {})
+        kwargs = {}
+        for f in fields(cls):
+            for key in (f"{prefix}{f.name}", f"{prefix}{f.name.replace('_', '-')}"):
+                if key in mapping and mapping[key] is not None:
+                    kwargs[f.name] = mapping[key]
+                    break
+        return cls(**kwargs)
