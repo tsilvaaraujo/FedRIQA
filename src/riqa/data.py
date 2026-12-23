@@ -80,12 +80,26 @@ class MCFDataset(Dataset):
         self.n_class = n_class
         self.transform1 = transform1
         self.transform2 = transform2
+        self.rgb2lab_transform = self._build_lab_transform()
 
+    @staticmethod
+    def _build_lab_transform():
         srgb_profile = ImageCms.createProfile("sRGB")
         lab_profile = ImageCms.createProfile("LAB")
-        self.rgb2lab_transform = ImageCms.buildTransformFromOpenProfiles(
-            srgb_profile, lab_profile, "RGB", "LAB"
-        )
+        return ImageCms.buildTransformFromOpenProfiles(srgb_profile, lab_profile, "RGB", "LAB")
+
+    def __getstate__(self):
+        # the ImageCms transform is a C object that does not pickle; drop it and
+        # rebuild on unpickling, so the dataset survives being sent to DDP workers
+        # (torch.multiprocessing "spawn") and DataLoader workers.
+        state = self.__dict__.copy()
+        state["rgb2lab_transform"] = None
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if self.rgb2lab_transform is None:
+            self.rgb2lab_transform = self._build_lab_transform()
 
     def __getitem__(self, index):
         image = Image.open(self.image_names[index]).convert("RGB")

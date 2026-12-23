@@ -15,8 +15,10 @@ from typing import Dict, List, Optional
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader, Subset
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.utils.data import DataLoader, DistributedSampler, Subset
 
+from . import distributed as D
 from . import transforms as T
 from .config import RiqaConfig
 from .data import iid_partition, load_split
@@ -112,17 +114,28 @@ def make_optimizer(model: nn.Module, cfg: RiqaConfig):
     )
 
 
-def local_train(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float = 0.0) -> Dict:
-    """Run ``cfg.local_epochs`` of local training. Returns metrics dict."""
-    model.to(device)
+def _make_criterion(subset, cfg: RiqaConfig, device):
     if cfg.class_weighted:
-        subset = trainloader.dataset
         base, indices = subset.dataset, subset.indices
         weights = _class_weights(base, indices, cfg.n_classes, device)
-        criterion = nn.BCELoss(weight=weights, reduction="mean")
-    else:
-        criterion = nn.BCELoss(reduction="mean")
+        return nn.BCELoss(weight=weights, reduction="mean")
+    return nn.BCELoss(reduction="mean")
 
+
+def local_train(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float = 0.0) -> Dict:
+    """Run ``cfg.local_epochs`` of local training. Returns metrics dict.
+
+    With ``cfg.num_gpus > 1`` (or 0 = all) and several GPUs visible, the round is
+    run with DDP across those GPUs via :func:`_local_train_ddp`; the trained
+    weights are loaded back into ``model`` so the caller serialises them as usual.
+    Otherwise this is the single-device path, unchanged.
+    """
+    world_size = D.effective_world_size(cfg.num_gpus)
+    if world_size > 1:
+        return _local_train_ddp(model, trainloader.dataset, cfg, proximal_mu, world_size)
+
+    model.to(device)
+    criterion = _make_criterion(trainloader.dataset, cfg, device)
     optimizer = make_optimizer(model, cfg)
     global_params = [p.detach().clone() for p in model.parameters()] if proximal_mu > 0 else None
 
@@ -134,6 +147,55 @@ def local_train(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float 
         )
 
     return {"train_loss": last_loss, "num-examples": len(trainloader.dataset)}
+
+
+def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proximal_mu: float):
+    """One DDP rank of a local FL round (spawned by :func:`_local_train_ddp`).
+
+    Builds MCF-Net (weights come from ``global_state``, not pretrained), shards
+    the client's ``subset`` with a ``DistributedSampler``, trains the local
+    epochs, and returns the trained CPU state_dict + reduced loss on rank 0.
+    """
+    device = D.local_device()
+    model = dense121_mcs(n_class=cfg.n_classes, pretrained=False).to(device)
+    set_params(model, global_state)
+    global_params = (
+        [p.detach().clone() for p in model.parameters()] if proximal_mu > 0 else None
+    )
+    ddp_model = DDP(
+        model,
+        device_ids=[device.index] if device.type == "cuda" else None,
+        find_unused_parameters=cfg.ddp_find_unused,
+    )
+    sampler = DistributedSampler(subset, num_replicas=world_size, rank=rank, shuffle=True, seed=cfg.seed)
+    loader = DataLoader(
+        subset, batch_size=cfg.batch_size, sampler=sampler,
+        num_workers=cfg.num_workers, pin_memory=(device.type == "cuda"),
+    )
+    criterion = _make_criterion(subset, cfg, device)
+    optimizer = make_optimizer(ddp_model, cfg)
+
+    last_loss = 0.0
+    for epoch in range(max(cfg.local_epochs, 1)):
+        sampler.set_epoch(epoch)
+        last_loss = train_one_epoch(
+            ddp_model, loader, optimizer, criterion, cfg.loss_w, device,
+            proximal_mu=proximal_mu, global_params=global_params,
+        )
+    last_loss = D.reduce_mean(last_loss, device)
+    if rank == 0:
+        state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
+        return {"state_dict": state, "train_loss": last_loss}
+    return None
+
+
+def _local_train_ddp(model, subset, cfg: RiqaConfig, proximal_mu: float, world_size: int) -> Dict:
+    global_state = get_params(model)  # numpy arrays, picklable for the spawn
+    result = D.ddp_spawn(world_size, _ddp_worker, (global_state, subset, cfg, proximal_mu))
+    if result is None:
+        raise RuntimeError("DDP local training returned no result from rank 0")
+    model.load_state_dict(result["state_dict"])
+    return {"train_loss": float(result["train_loss"]), "num-examples": len(subset)}
 
 
 def local_evaluate(model, testloader, cfg: RiqaConfig, device) -> Dict:

@@ -44,6 +44,12 @@ class RiqaConfig:
     # --- federated: local work per round ---
     local_epochs: int = 1
 
+    # --- multi-GPU (DDP) ---
+    # GPUs to train on per process. 1 keeps the single-device path (default);
+    # >1 (or 0 = all visible) enables DDP, capped by the GPUs actually visible.
+    num_gpus: int = 1
+    ddp_find_unused: bool = False
+
     # --- data ---
     crop_size: int = 224
     num_workers: int = 4
@@ -56,6 +62,7 @@ class RiqaConfig:
 
     def __post_init__(self):
         self.loss_w = _as_loss_w(self.loss_w)
+        self.num_gpus = int(self.num_gpus)
         self._resolve_paths()
 
     def _resolve_paths(self):

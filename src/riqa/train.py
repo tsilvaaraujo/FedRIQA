@@ -20,8 +20,10 @@ import time
 import numpy as np
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+from torch.nn.parallel import DistributedDataParallel as DDP
+from torch.utils.data import DataLoader, DistributedSampler
 
+from . import distributed as D
 from . import transforms as T
 from .config import RiqaConfig
 from .data import load_split
@@ -109,9 +111,23 @@ def parse_args(argv=None) -> RiqaConfig:
 
 
 def main(argv=None) -> float:
+    """Train MCF-Net centrally on the official EyeQ splits.
+
+    Single process by default. Launch with ``torchrun --nproc_per_node=N`` to
+    train with DDP across N GPUs: the data is sharded with a ``DistributedSampler``
+    and gradients are averaged every step; rank 0 evaluates on the full test set
+    and saves the best checkpoint. With one process the path is unchanged.
+    """
     cfg = parse_args(argv)
-    set_seed(cfg.seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    world_size = D.init_from_env()
+    use_ddp = world_size > 1
+    if use_ddp:
+        device = D.local_device()
+        if device.type == "cuda":
+            torch.cuda.set_device(device)
+    else:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    set_seed(cfg.seed)  # same seed on every rank -> identical model init
 
     if not cfg.train_csv or not cfg.train_images_dir:
         raise SystemExit("train CSV / images dir required (flags or EYEQ_* env)")
@@ -121,12 +137,15 @@ def main(argv=None) -> float:
         transform1=T.train_transform1(cfg.crop_size), transform2=T.tensor_transform2(),
         n_class=cfg.n_classes,
     )
+    train_sampler = (
+        DistributedSampler(train_ds, shuffle=True, seed=cfg.seed) if use_ddp else None
+    )
     train_loader = DataLoader(
-        train_ds, batch_size=cfg.batch_size, shuffle=True,
-        num_workers=cfg.num_workers, pin_memory=True,
+        train_ds, batch_size=cfg.batch_size, shuffle=(train_sampler is None),
+        sampler=train_sampler, num_workers=cfg.num_workers, pin_memory=True,
     )
     test_loader = None
-    if cfg.test_csv and cfg.test_images_dir:
+    if cfg.test_csv and cfg.test_images_dir and D.is_main():
         test_ds = load_split(
             cfg.test_csv, cfg.test_images_dir,
             transform1=T.eval_transform1(cfg.crop_size), transform2=T.tensor_transform2(),
@@ -138,46 +157,60 @@ def main(argv=None) -> float:
         )
 
     model = dense121_mcs(n_class=cfg.n_classes, pretrained=cfg.pretrained).to(device)
+    train_model = (
+        DDP(model, device_ids=[device.index] if device.type == "cuda" else None,
+            find_unused_parameters=cfg.ddp_find_unused)
+        if use_ddp else model
+    )
     if cfg.class_weighted:
         criterion = nn.BCELoss(weight=_class_weights(train_ds, cfg.n_classes, device), reduction="mean")
     else:
         criterion = nn.BCELoss(reduction="mean")
     optimizer = torch.optim.SGD(
-        model.parameters(), lr=cfg.lr, momentum=cfg.momentum,
+        train_model.parameters(), lr=cfg.lr, momentum=cfg.momentum,
         weight_decay=cfg.weight_decay, nesterov=cfg.nesterov,
     )
     scheduler = build_scheduler(optimizer, cfg)
 
-    print(f"[central] train={len(train_ds)} images | device={device} | epochs={cfg.epochs}")
+    if D.is_main():
+        print(f"[central] train={len(train_ds)} images | device={device} | "
+              f"world_size={world_size} | epochs={cfg.epochs}")
     best_kappa = -np.inf
     t0 = time.time()
     for epoch in range(cfg.epochs):
+        if train_sampler is not None:
+            train_sampler.set_epoch(epoch)
         if epoch < cfg.warmup_epochs:
             _warmup_lr(optimizer, epoch, cfg.warmup_epochs, cfg.lr)
         lr_now = optimizer.param_groups[0]["lr"]
-        train_loss = train_one_epoch(model, train_loader, optimizer, criterion, cfg.loss_w, device)
+        train_loss = train_one_epoch(train_model, train_loader, optimizer, criterion, cfg.loss_w, device)
+        train_loss = D.reduce_mean(train_loss, device)
         if epoch >= cfg.warmup_epochs and scheduler is not None:
             scheduler.step()
 
-        msg = f"epoch {epoch + 1}/{cfg.epochs} | lr={lr_now:.6f} | train_loss={train_loss:.4f}"
-        if test_loader is not None and (epoch + 1) % cfg.eval_every == 0:
-            _, pred, gt = evaluate(model, test_loader, criterion, cfg.loss_w, device)
-            report = compute_metric(gt, pred, target_names=cfg.label_idx)
-            kappa = float(report["Kappa"])
-            msg += (
-                f" | kappa={kappa:.4f} macroF1={report['macro-F1']:.4f}"
-                f" usableF1={float(report['F1'][1].item()):.4f} AUC={report['AUC']:.4f}"
-            )
-            if kappa > best_kappa:
-                best_kappa = kappa
-                os.makedirs(cfg.model_dir, exist_ok=True)
-                torch.save(
-                    {"state_dict": model.state_dict(), "best_kappa": best_kappa, "epoch": epoch},
-                    os.path.join(cfg.model_dir, cfg.save_model + ".tar"),
+        if D.is_main():
+            msg = f"epoch {epoch + 1}/{cfg.epochs} | lr={lr_now:.6f} | train_loss={train_loss:.4f}"
+            if test_loader is not None and (epoch + 1) % cfg.eval_every == 0:
+                _, pred, gt = evaluate(model, test_loader, criterion, cfg.loss_w, device)
+                report = compute_metric(gt, pred, target_names=cfg.label_idx)
+                kappa = float(report["Kappa"])
+                msg += (
+                    f" | kappa={kappa:.4f} macroF1={report['macro-F1']:.4f}"
+                    f" usableF1={float(report['F1'][1].item()):.4f} AUC={report['AUC']:.4f}"
                 )
-        print(msg, flush=True)
+                if kappa > best_kappa:
+                    best_kappa = kappa
+                    os.makedirs(cfg.model_dir, exist_ok=True)
+                    torch.save(
+                        {"state_dict": model.state_dict(), "best_kappa": best_kappa, "epoch": epoch},
+                        os.path.join(cfg.model_dir, cfg.save_model + ".tar"),
+                    )
+            print(msg, flush=True)
+        D.barrier()
 
-    print(f"[central] done in {time.time() - t0:.1f}s | best test kappa={best_kappa:.4f}")
+    if D.is_main():
+        print(f"[central] done in {time.time() - t0:.1f}s | best test kappa={best_kappa:.4f}")
+    D.cleanup()
     return best_kappa
 
 

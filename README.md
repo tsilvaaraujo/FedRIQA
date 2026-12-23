@@ -93,6 +93,30 @@ The benchmark's `client.py` / `server.py` route `MODEL_NAME=MCF-Net` +
 (or `EYEQ_IMAGES_ROOT` with `train/` and `test/` subdirs). Hyperparameters come
 from `[tool.flwr.app.config]` keys `riqa.*`.
 
+## Multi-GPU (DDP)
+
+Both paths can use several GPUs on one node. The single-GPU / CPU behaviour is
+unchanged when there is one device.
+
+**Standalone** — launch with `torchrun`; the data is sharded with a
+`DistributedSampler`, gradients are averaged each step, and rank 0 evaluates and
+checkpoints:
+
+```bash
+torchrun --standalone --nproc_per_node=4 -m riqa.train \
+  --train-csv .../Label_EyeQ_train.filtered.csv --train-images-dir .../train \
+  --test-csv  .../Label_EyeQ_test.filtered.csv  --test-images-dir  .../test \
+  --epochs 60 --batch-size 16
+```
+
+**Federated** — set `riqa.num-gpus` (per client) in the benchmark config. When a
+client's node has that many GPUs, each local round runs with DDP across them
+(spawned internally) and the trained weights go back to the aggregator as usual.
+`num-gpus = 0` uses every visible GPU; `1` (default) keeps the single-device path.
+
+The distributed code runs on the `gloo` CPU backend in tests, so it is validated
+without a GPU; the real speedup is measured on the cluster.
+
 ## Tests
 
 ```bash
