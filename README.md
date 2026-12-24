@@ -10,9 +10,10 @@ over RGB/HSV/LAB, fused to a Good/Usable/Reject decision) packaged for two uses:
    `riqa.federated`, so FedAvg / FedProx run on MCF-Net with EnerFL energy
    profiling.
 
-This is Stage 2 of the CBMS 2027 **FedRIQA** project: the EyeQ anchor, general
-head only. Attribute heads, taxonomy harmonisation, masked aggregation and the
-multi-dataset clients (BRSET/DeepDRiD/MSHF) come later.
+Built on the reproduced EyeQ/MCF-Net baseline: a shared extractor with the
+general Good/Usable/Reject head, plus attribute heads and taxonomy harmonisation
+for the multi-dataset clients (BRSET/DeepDRiD/MSHF). Masked aggregation and the
+multi-dataset loaders come next.
 
 ## Design choices
 
@@ -31,10 +32,11 @@ multi-dataset clients (BRSET/DeepDRiD/MSHF) come later.
 
 ```
 src/riqa/
-  model.py       # dense121_mcs (MCF-Net) + torchvision weights= shim
+  model.py       # dense121_mcs (MCF-Net) + dense121_mcs_attr (attribute heads)
   transforms.py  # train/eval transforms (Eduardo's recipe)
   data.py        # MCFDataset (RGB/HSV/LAB), load_split (official), iid_partition
-  loss.py        # mcf_loss: weighted sum of BCE over 5 heads
+  loss.py        # mcf_loss (general) + masked_attribute_loss / multitask_loss
+  taxonomy.py    # canonical attributes + per-dataset map (harmonisation)
   metric.py      # compute_metric (quadratic kappa, per-class F1/AUC, ...)
   config.py      # RiqaConfig (defaults = tuned recipe); from_mapping for Flower run_config
   engine.py      # train_one_epoch / evaluate (pure torch; optional FedProx term)
@@ -43,6 +45,30 @@ src/riqa/
   fundus_prep.py # EyeQ FOV crop (vendored; OpenCV)
   preprocess.py  # offline preprocessing CLI (raw -> processed PNGs + filtered CSV)
 ```
+
+## Attribute heads and taxonomy
+
+On top of the shared MCF-Net extractor, `dense121_mcs_attr` adds one binary head
+per quality attribute over the fused `3 * num_ftrs` colour-space feature, next to
+the general Good/Usable/Reject head (which stays unchanged and FedAvg-compatible).
+The attributes (the "why" a reject happened) are the explainability mechanism and
+the lever on the hard Usable class.
+
+`taxonomy.py` is the harmonisation map: a canonical attribute vocabulary (`focus,
+illumination, contrast, clarity, field, artifact`) and which attributes each
+dataset annotates, so each attribute head is aggregated only over the clients
+that label it (masked aggregation, server side).
+
+| Dataset | Attributes | Labels |
+|---|---|---|
+| BRSET | focus, illumination, field, artifact | binary |
+| DeepDRiD | artifact, clarity, field | ordinal, thresholded |
+| MSHF | illumination, contrast, clarity | binary |
+| EyeQ | none (general head only) | anchor / pretrain |
+
+`loss.py` adds `masked_attribute_loss` (BCE only over the client's annotated
+attributes) and `multitask_loss` (general MCF loss + weighted attribute loss).
+Multi-dataset loaders and the masked aggregation strategy come next.
 
 ## Preprocessing (raw fundus images → processed images)
 

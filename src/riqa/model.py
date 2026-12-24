@@ -79,7 +79,8 @@ class dense121_mcs(nn.Module):
             nn.Sigmoid(),
         )
 
-    def forward(self, x, y, z):
+    def _branch_features(self, x, y, z):
+        """Per-branch class outputs and the fused ``3 * num_ftrs`` colour-space feature."""
         x1 = self.featureA(x)
         y1 = self.featureB(y)
         z1 = self.featureC(z)
@@ -92,12 +93,11 @@ class dense121_mcs(nn.Module):
         z2 = self.classC(z)
         z2 = F.relu(z2, inplace=True)
         z2 = F.adaptive_avg_pool2d(z2, (1, 1)).view(z2.size(0), -1)
+        combine_feat = torch.cat((x2, y2, z2), 1)
+        return x1, y1, z1, combine_feat
 
-        combine = torch.cat(
-            (x2.view(x2.size(0), -1), y2.view(y2.size(0), -1), z2.view(z2.size(0), -1)), 1
-        )
-        combine = self.combine2(combine)
-
+    def _general_heads(self, x1, y1, z1, combine_feat):
+        combine = self.combine2(combine_feat)
         combine3 = torch.cat(
             (
                 x1.view(x1.size(0), -1),
@@ -108,5 +108,35 @@ class dense121_mcs(nn.Module):
             1,
         )
         combine3 = self.combine1(combine3)
+        return combine, combine3
 
+    def forward(self, x, y, z):
+        x1, y1, z1, combine_feat = self._branch_features(x, y, z)
+        combine, combine3 = self._general_heads(x1, y1, z1, combine_feat)
         return x1, y1, z1, combine, combine3
+
+
+class dense121_mcs_attr(dense121_mcs):
+    """MCF-Net plus one binary Sigmoid attribute head per attribute on the fused feature.
+
+    ``forward`` returns the five MCF-Net heads (the general path, unchanged) plus a
+    ``{attribute: (B, 1) probability}`` dict. Each head is a separate submodule, so
+    it can be aggregated only over the clients that annotate that attribute.
+    """
+
+    def __init__(self, n_class, attributes, pretrained=True):
+        super().__init__(n_class, pretrained=pretrained)
+        num_ftrs = self.densenet121.classifier.in_features
+        self.attribute_names = list(attributes)
+        self.attr_heads = nn.ModuleDict(
+            {
+                name: nn.Sequential(nn.Linear(num_ftrs * 3, 1), nn.Sigmoid())
+                for name in self.attribute_names
+            }
+        )
+
+    def forward(self, x, y, z):
+        x1, y1, z1, combine_feat = self._branch_features(x, y, z)
+        combine, combine3 = self._general_heads(x1, y1, z1, combine_feat)
+        attr = {name: head(combine_feat) for name, head in self.attr_heads.items()}
+        return x1, y1, z1, combine, combine3, attr
