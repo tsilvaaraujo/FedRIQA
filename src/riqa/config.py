@@ -44,6 +44,14 @@ class RiqaConfig:
     # --- federated: local work per round ---
     local_epochs: int = 1
 
+    # --- attribute client (DeepDRiD / MSHF ...); EyeQ keeps the general head ---
+    dataset: str = "EyeQ"
+    attr_weight: float = 1.0
+    attr_train_labels: Optional[str] = None       # DeepDRiD CSV or MSHF xlsx
+    attr_train_images_dir: Optional[str] = None
+    attr_test_labels: Optional[str] = None
+    attr_test_images_dir: Optional[str] = None
+
     # --- multi-GPU (DDP) ---
     # GPUs to train on per process. 1 keeps the single-device path (default);
     # >1 (or 0 = all visible) enables DDP, capped by the GPUs actually visible.
@@ -79,6 +87,11 @@ class RiqaConfig:
         )
         self.train_csv = self.train_csv or os.environ.get("EYEQ_TRAIN_CSV")
         self.test_csv = self.test_csv or os.environ.get("EYEQ_TEST_CSV")
+
+        self.attr_train_labels = self.attr_train_labels or os.environ.get("ATTR_TRAIN_LABELS")
+        self.attr_train_images_dir = self.attr_train_images_dir or os.environ.get("ATTR_TRAIN_IMAGES_DIR")
+        self.attr_test_labels = self.attr_test_labels or os.environ.get("ATTR_TEST_LABELS")
+        self.attr_test_images_dir = self.attr_test_images_dir or os.environ.get("ATTR_TEST_IMAGES_DIR")
 
     @property
     def label_idx(self) -> List[str]:
