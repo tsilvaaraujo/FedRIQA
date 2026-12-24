@@ -48,6 +48,19 @@ def binarize_problem(dataset: str, attribute: str, score) -> int:
     return int(s >= cut) if op == "ge" else int(s <= cut)
 
 
+# Binary datasets released with 1 = adequate (good); inverted to 1 = problem.
+# Confirmed for MSHF by cross-tabbing each attribute against the Overall flag.
+GOOD_IS_ONE = {"MSHF"}
+
+
+def to_problem(dataset: str, attribute: str, raw) -> int:
+    """Raw dataset score -> 1 (problem) or 0 (ok), in the project convention."""
+    if dataset in ORDINAL_PROBLEM_CUTS:
+        return binarize_problem(dataset, attribute, raw)
+    v = int(float(raw))
+    return 1 - v if dataset in GOOD_IS_ONE else v
+
+
 def attributes_for(dataset: str) -> List[str]:
     if dataset not in DATASET_ATTRIBUTES:
         raise KeyError(f"unknown dataset {dataset!r}; known: {sorted(DATASET_ATTRIBUTES)}")

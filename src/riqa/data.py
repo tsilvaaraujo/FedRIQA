@@ -1,5 +1,5 @@
 # encoding: utf-8
-"""EyeQ data access for RIQA.
+"""Dataset access for RIQA.
 
 Design decisions (see project plan):
 
@@ -12,8 +12,13 @@ Design decisions (see project plan):
   returns a disjoint, deterministic set of row indices per client; the official
   distribution is preserved in aggregate.
 
-The three colour-space views (RGB/HSV/LAB) and the one-hot quality label are
-produced exactly as in ``EyeQ/MCF_Net/dataloader/EyeQ_loader.py``.
+The three colour-space views (RGB/HSV/LAB) are produced exactly as in
+``EyeQ/MCF_Net/dataloader/EyeQ_loader.py``.
+
+EyeQ feeds the general Good/Usable/Reject head (:class:`MCFDataset`). The other
+datasets annotate per-attribute quality instead (:class:`AttributeDataset`):
+their scores are harmonised to the canonical attributes and the ``1 = problem``
+convention through :mod:`riqa.taxonomy`.
 """
 import os
 
@@ -23,6 +28,8 @@ import torch
 from PIL import Image, ImageCms
 from sklearn import preprocessing
 from torch.utils.data import Dataset
+
+from . import taxonomy as tax
 
 IMAGE_COLUMN = "image"
 LABEL_COLUMN = "quality"
@@ -56,28 +63,24 @@ def read_label_rows(csv_path: str, image_dir: str, n_class: int = 3):
         csv_names.append(csv_name)
         labels.append(binarizer.transform([int(frame[LABEL_COLUMN][idx])]))
 
-    if skipped:
-        print(f"Warning: skipped {len(skipped)} missing images from {csv_path}")
-        for path in skipped[:5]:
-            print(f"  - {path}")
-        if len(skipped) > 5:
-            print(f"  ... and {len(skipped) - 5} more")
-
+    _report_skipped(skipped, csv_path)
     return image_paths, labels, csv_names
 
 
-class MCFDataset(Dataset):
-    """Returns (RGB, HSV, LAB) float tensors and the one-hot quality label.
+def _report_skipped(skipped, source):
+    if not skipped:
+        return
+    print(f"Warning: skipped {len(skipped)} missing images from {source}")
+    for path in skipped[:5]:
+        print(f"  - {path}")
+    if len(skipped) > 5:
+        print(f"  ... and {len(skipped) - 5} more")
 
-    ``transform1`` is applied to the PIL image before the colour-space split;
-    ``transform2`` to each resulting array.
-    """
 
-    def __init__(self, image_paths, labels, csv_names, transform1=None, transform2=None, n_class=3):
-        self.image_names = image_paths
-        self.labels = labels
-        self.csv_image_names = csv_names
-        self.n_class = n_class
+class _ColourSpaceDataset(Dataset):
+    """Base: load an image as the three colour-space views and stay picklable."""
+
+    def __init__(self, transform1=None, transform2=None):
         self.transform1 = transform1
         self.transform2 = transform2
         self.rgb2lab_transform = self._build_lab_transform()
@@ -101,9 +104,8 @@ class MCFDataset(Dataset):
         if self.rgb2lab_transform is None:
             self.rgb2lab_transform = self._build_lab_transform()
 
-    def __getitem__(self, index):
-        image = Image.open(self.image_names[index]).convert("RGB")
-
+    def _views(self, path):
+        image = Image.open(path).convert("RGB")
         if self.transform1 is not None:
             image = self.transform1(image)
 
@@ -119,13 +121,23 @@ class MCFDataset(Dataset):
             img_hsv = self.transform2(img_hsv)
             img_lab = self.transform2(img_lab)
 
+        return torch.FloatTensor(img_rgb), torch.FloatTensor(img_hsv), torch.FloatTensor(img_lab)
+
+
+class MCFDataset(_ColourSpaceDataset):
+    """Returns (RGB, HSV, LAB) float tensors and the one-hot quality label."""
+
+    def __init__(self, image_paths, labels, csv_names, transform1=None, transform2=None, n_class=3):
+        super().__init__(transform1, transform2)
+        self.image_names = image_paths
+        self.labels = labels
+        self.csv_image_names = csv_names
+        self.n_class = n_class
+
+    def __getitem__(self, index):
+        rgb, hsv, lab = self._views(self.image_names[index])
         label = self.labels[index]
-        return (
-            torch.FloatTensor(img_rgb),
-            torch.FloatTensor(img_hsv),
-            torch.FloatTensor(img_lab),
-            torch.FloatTensor(label).squeeze(),
-        )
+        return rgb, hsv, lab, torch.FloatTensor(label).squeeze()
 
     def __len__(self):
         return len(self.image_names)
@@ -135,6 +147,129 @@ def load_split(csv_path: str, image_dir: str, transform1=None, transform2=None, 
     """Build an ``MCFDataset`` from one official EyeQ split (no re-division)."""
     image_paths, labels, csv_names = read_label_rows(csv_path, image_dir, n_class=n_class)
     return MCFDataset(image_paths, labels, csv_names, transform1, transform2, n_class)
+
+
+class AttributeDataset(_ColourSpaceDataset):
+    """Per-attribute quality dataset for the attribute heads.
+
+    Each item is a dict with the three colour-space views plus, in the canonical
+    :data:`riqa.taxonomy.ATTRIBUTES` order, the problem flags (``attr``, ``1 =
+    problem``) and a presence mask (``attr_mask``, ``1`` where this dataset
+    annotates the attribute). ``general``/``general_valid`` carry the optional
+    Good/Usable/Reject label; these datasets annotate attributes only, so
+    ``general_valid`` is 0 and the general head is skipped for them.
+    """
+
+    def __init__(self, image_paths, attr_targets, dataset, general_labels=None,
+                 transform1=None, transform2=None, n_class=3):
+        super().__init__(transform1, transform2)
+        self.image_names = image_paths
+        self.attr_targets = attr_targets
+        self.dataset = dataset
+        self.general_labels = general_labels
+        self.n_class = n_class
+        present = set(tax.attributes_for(dataset))
+        self.attr_mask = torch.tensor([1.0 if a in present else 0.0 for a in tax.ATTRIBUTES])
+
+    def __getitem__(self, index):
+        rgb, hsv, lab = self._views(self.image_names[index])
+
+        attr = torch.zeros(len(tax.ATTRIBUTES))
+        for name, value in self.attr_targets[index].items():
+            attr[tax.attribute_index(name)] = float(value)
+
+        label = self.general_labels[index] if self.general_labels is not None else None
+        if label is not None:
+            general = torch.FloatTensor(np.asarray(label, dtype="float32")).view(-1)
+            general_valid = torch.tensor(1.0)
+        else:
+            general = torch.zeros(self.n_class)
+            general_valid = torch.tensor(0.0)
+
+        return {
+            "rgb": rgb, "hsv": hsv, "lab": lab,
+            "general": general, "general_valid": general_valid,
+            "attr": attr, "attr_mask": self.attr_mask.clone(),
+        }
+
+    def __len__(self):
+        return len(self.image_names)
+
+
+def deepdrid_rows(frame: pd.DataFrame, image_dir: str, id_column: str = "image_id"):
+    """Resolve DeepDRiD rows to (image_paths, attr_targets) with 1 = problem.
+
+    ``frame`` is a regular-fundus label table; its ordinal Clarity / Field
+    definition / Artifact columns are binarised through :func:`riqa.taxonomy.to_problem`.
+    Rows whose preprocessed PNG is missing are skipped.
+    """
+    attrs = tax.attributes_for("DeepDRiD")
+    columns = tax.SOURCE_COLUMNS["DeepDRiD"]
+    image_paths, attr_targets, skipped = [], [], []
+
+    for _, row in frame.iterrows():
+        png_path = _resolve_png(image_dir, row[id_column])
+        if not os.path.exists(png_path):
+            skipped.append(png_path)
+            continue
+        image_paths.append(png_path)
+        attr_targets.append({a: tax.to_problem("DeepDRiD", a, row[columns[a]]) for a in attrs})
+
+    _report_skipped(skipped, "DeepDRiD frame")
+    return image_paths, attr_targets
+
+
+def load_deepdrid(csv_path: str, image_dir: str, transform1=None, transform2=None,
+                  id_column: str = "image_id") -> AttributeDataset:
+    """Build an ``AttributeDataset`` from a DeepDRiD regular-fundus label CSV."""
+    frame = pd.read_csv(csv_path)
+    image_paths, attr_targets = deepdrid_rows(frame, image_dir, id_column=id_column)
+    return AttributeDataset(image_paths, attr_targets, "DeepDRiD",
+                            transform1=transform1, transform2=transform2)
+
+
+def mshf_rows(frames, image_dir: str, name_column: str = "image name"):
+    """Resolve MSHF rows to (image_paths, attr_targets) with 1 = problem.
+
+    ``frames`` is a mapping of sheet name to DataFrame (as ``pd.read_excel(...,
+    sheet_name=None)`` returns). MSHF ships ``1 = good``, so
+    :func:`riqa.taxonomy.to_problem` inverts it. Sheets lacking the attribute
+    columns (e.g. ``DR-ZJU``) and rows without an image name are skipped.
+    """
+    attrs = tax.attributes_for("MSHF")
+    columns = tax.SOURCE_COLUMNS["MSHF"]
+    image_paths, attr_targets, skipped = [], [], []
+
+    for sheet in frames.values():
+        if any(columns[a] not in sheet.columns for a in attrs):
+            continue
+        for _, row in sheet.iterrows():
+            name = row.get(name_column)
+            if pd.isna(name) or str(name).strip() == "":
+                continue
+            if any(pd.isna(row[columns[a]]) for a in attrs):
+                continue
+            png_path = _resolve_png(image_dir, name)
+            if not os.path.exists(png_path):
+                skipped.append(png_path)
+                continue
+            image_paths.append(png_path)
+            attr_targets.append({a: tax.to_problem("MSHF", a, row[columns[a]]) for a in attrs})
+
+    _report_skipped(skipped, "MSHF frames")
+    return image_paths, attr_targets
+
+
+def load_mshf(xlsx_path: str, image_dir: str, transform1=None, transform2=None,
+              name_column: str = "image name") -> AttributeDataset:
+    """Build an ``AttributeDataset`` from the MSHF quality-scores workbook.
+
+    Reading ``.xlsx`` needs the optional ``openpyxl`` dependency (extra ``datasets``).
+    """
+    frames = pd.read_excel(xlsx_path, sheet_name=None)
+    image_paths, attr_targets = mshf_rows(frames, image_dir, name_column=name_column)
+    return AttributeDataset(image_paths, attr_targets, "MSHF",
+                            transform1=transform1, transform2=transform2)
 
 
 def iid_partition(num_rows: int, num_partitions: int, partition_id: int, seed: int = 0) -> np.ndarray:
