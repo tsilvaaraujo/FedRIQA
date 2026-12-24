@@ -12,7 +12,7 @@ It deliberately keeps the **official** EyeQ train/test division (no
 re-stratification that would alter the class distribution).
 """
 from .config import RiqaConfig
-from .model import DenseNet121_v0, dense121_mcs
+from .model import DenseNet121_v0, dense121_mcs, dense121_mcs_attr
 
-__all__ = ["RiqaConfig", "dense121_mcs", "DenseNet121_v0"]
+__all__ = ["RiqaConfig", "dense121_mcs", "dense121_mcs_attr", "DenseNet121_v0"]
 __version__ = "0.1.0"
