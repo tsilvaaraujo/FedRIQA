@@ -21,6 +21,14 @@ def test_taxonomy_attributes_and_masks():
     assert "contrast" not in shared   # MSHF only
 
 
+def test_deepdrid_binarization():
+    b = tax.binarize_problem
+    assert [b("DeepDRiD", "artifact", s) for s in (0, 1, 4, 6, 8, 10)] == [0, 0, 0, 1, 1, 1]
+    assert [b("DeepDRiD", "clarity", s) for s in (1, 4, 6, 8, 10)] == [1, 1, 0, 0, 0]
+    assert [b("DeepDRiD", "field", s) for s in (1, 4, 6, 8, 10)] == [1, 1, 0, 0, 0]
+    assert tax.ORDINAL_DATASETS == {"DeepDRiD"}
+
+
 def test_taxonomy_unknown_dataset_raises():
     import pytest
 

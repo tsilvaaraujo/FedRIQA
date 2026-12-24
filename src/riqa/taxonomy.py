@@ -25,8 +25,27 @@ SOURCE_COLUMNS: Dict[str, Dict[str, str]] = {
     "BRSET": {},
 }
 
-# Ordinal scores the loader thresholds to ok/bad.
-ORDINAL_DATASETS = {"DeepDRiD"}
+# Ordinal attribute scores binarised to a problem flag (1 = problem), per each
+# dataset's own scoring rubric. "ge"/"le" n: problem when score >= / <= n.
+# DeepDRiD scores on {1,4,6,8,10} (artifact also 0); the cut is the gradability
+# boundary at the "6" rung: artifact reaching the macula, loss of the level-3
+# vascular arch with lesions, or a missing optic disc / macula.
+ORDINAL_PROBLEM_CUTS = {
+    "DeepDRiD": {
+        "artifact": ("ge", 6),
+        "clarity": ("le", 4),
+        "field": ("le", 4),
+    },
+}
+
+ORDINAL_DATASETS = set(ORDINAL_PROBLEM_CUTS)
+
+
+def binarize_problem(dataset: str, attribute: str, score) -> int:
+    """Map an ordinal quality score to 1 (problem) or 0 (ok) per the dataset rubric."""
+    op, cut = ORDINAL_PROBLEM_CUTS[dataset][attribute]
+    s = float(score)
+    return int(s >= cut) if op == "ge" else int(s <= cut)
 
 
 def attributes_for(dataset: str) -> List[str]:
