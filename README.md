@@ -34,7 +34,7 @@ multi-dataset loaders come next.
 src/riqa/
   model.py       # dense121_mcs (MCF-Net) + dense121_mcs_attr (attribute heads)
   transforms.py  # train/eval transforms (Eduardo's recipe)
-  data.py        # MCFDataset (RGB/HSV/LAB), load_split (official), iid_partition
+  data.py        # MCFDataset (EyeQ) + AttributeDataset (load_deepdrid/load_mshf), iid_partition
   loss.py        # mcf_loss (general) + masked_attribute_loss / multitask_loss
   taxonomy.py    # canonical attributes + per-dataset map (harmonisation)
   metric.py      # compute_metric (quadratic kappa, per-class F1/AUC, ...)
@@ -68,7 +68,14 @@ that label it (masked aggregation, server side).
 
 `loss.py` adds `masked_attribute_loss` (BCE only over the client's annotated
 attributes) and `multitask_loss` (general MCF loss + weighted attribute loss).
-Multi-dataset loaders and the masked aggregation strategy come next.
+
+`data.py` loads each attribute dataset with `load_deepdrid` / `load_mshf` into an
+`AttributeDataset`. Every item carries the three colour-space views plus, in the
+canonical attribute order, the problem flags (`1 = problem`) and a presence mask,
+so one training loop serves every client and the loss masks to its attributes.
+Raw scores are harmonised through `taxonomy.to_problem`: DeepDRiD's ordinal
+scores are cut at the gradability rung, and MSHF (shipped `1 = good`) is inverted.
+The masked aggregation strategy comes next.
 
 ## Preprocessing (raw fundus images → processed images)
 
