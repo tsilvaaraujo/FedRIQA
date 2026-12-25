@@ -5,8 +5,8 @@ over RGB/HSV/LAB, fused to a Good/Usable/Reject decision) packaged for two uses:
 
 1. **Centralised training** (`riqa.train`) — also the *central ceiling* baseline.
 2. **Federated training** (`riqa.simulate`) — FedAvg, FedProx, FedAvgM, the
-   adaptive FedAdam / FedYogi / FedAdagrad and FedNova over IID clients in a single
-   process, reproducible from this repository alone (no Flower needed).
+   adaptive FedAdam / FedYogi / FedAdagrad, FedNova and SCAFFOLD over IID clients
+   in a single process, reproducible from this repository alone (no Flower needed).
 
 The same federated adapters also attach as a git **submodule** to
 [`enerfl-benchmarking`](../enerfl-benchmarking), which adds EnerFL energy
@@ -157,12 +157,15 @@ so the general head and each attribute head aggregate over just their annotators
 | `fedavgm` | server update | momentum on the aggregated pseudo-gradient |
 | `fedadam`, `fedyogi`, `fedadagrad` | server update | adaptive server optimisers (Reddi et al., 2021) |
 | `fednova` | aggregation | normalises each client by its local step count (Wang et al., 2020) |
+| `scaffold` | local gradient | control variates correct client drift (Karimireddy et al., 2020) |
 
 The server optimisers share one weighted pseudo-gradient (`aggregate_delta`) and a
 `ServerOptimizer` update rule, tuned with `--server-lr` / `--server-momentum` /
 `--server-beta1` / `--server-beta2` / `--server-tau` (adaptive methods usually
-want a smaller `--server-lr` than the default of 1). The weight is sample
-proportional today; a domain-balanced policy is the planned ablation.
+want a smaller `--server-lr` than the default of 1). SCAFFOLD instead keeps a
+control variate per client (extra state, held on CPU) and corrects every local
+step. The weight is sample proportional today; a domain-balanced policy is the
+planned ablation.
 
 ## Federated use (enerfl-benchmarking)
 
