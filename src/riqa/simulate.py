@@ -42,6 +42,16 @@ def _is_attr(cfg: RiqaConfig) -> bool:
     return cfg.dataset != "EyeQ"
 
 
+def drop_attribute_clients(client_cfgs):
+    """Keep only the general (quality) clients: the no-attribute arm of the Q4 ablation.
+
+    The attribute sites carry only attribute supervision, so removing them trains the
+    general head alone; the gain the full federation shows over this is attributable
+    to the attribute mechanism.
+    """
+    return [c for c in client_cfgs if not _is_attr(c)]
+
+
 def _load_train(cfg: RiqaConfig):
     if _is_attr(cfg):
         return fed._load_attr_dataset(cfg.attr_train_labels, cfg.attr_train_images_dir, cfg, train=True)
@@ -424,6 +434,8 @@ def parse_args(argv=None):
     p.add_argument("--dataset", default="EyeQ")
     p.add_argument("--federation", default=None,
                    help="JSON file, one entry per client (dataset + paths); the heterogeneous run")
+    p.add_argument("--ablation", choices=["none", "no-attr"], default="none",
+                   help="no-attr drops the attribute clients, training the general head alone")
     p.add_argument("--local-epochs", type=int, default=1)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=0.004)
@@ -449,6 +461,10 @@ def main(argv=None):
     )
     if args.federation:
         client_cfgs = load_federation(args.federation, cfg)
+        if args.ablation == "no-attr":
+            client_cfgs = drop_attribute_clients(client_cfgs)
+            if not client_cfgs:
+                raise SystemExit("--ablation no-attr left no general client in the federation")
         if args.algo == "scaffold":
             metrics = run_scaffold_federation(cfg, client_cfgs, rounds=args.rounds)
         else:
@@ -456,7 +472,8 @@ def main(argv=None):
             aggregator = make_aggregator(args.algo, cfg)
             metrics = run_federation(cfg, client_cfgs, rounds=args.rounds,
                                      proximal_mu=proximal_mu, aggregator=aggregator)
-        extra = {"algo": args.algo, "datasets": [c.dataset for c in client_cfgs]}
+        extra = {"algo": args.algo, "datasets": [c.dataset for c in client_cfgs],
+                 "ablation": args.ablation}
     elif args.algo == "scaffold":
         metrics = run_scaffold(cfg, num_clients=args.clients, rounds=args.rounds)
         extra = {"algo": args.algo, "clients": args.clients}
