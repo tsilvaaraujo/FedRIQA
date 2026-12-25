@@ -3,17 +3,19 @@
 Reproduction of the **MCF-Net** fundus quality model (three DenseNet-121 branches
 over RGB/HSV/LAB, fused to a Good/Usable/Reject decision) packaged for two uses:
 
-1. **Standalone / centralised training** (no federated learning) — also the
-   *central ceiling* baseline.
-2. **Federated training** — attached as a git **submodule** to
-   [`enerfl-benchmarking`](../enerfl-benchmarking) and driven through
-   `riqa.federated`, so FedAvg / FedProx run on MCF-Net with EnerFL energy
-   profiling.
+1. **Centralised training** (`riqa.train`) — also the *central ceiling* baseline.
+2. **Federated training** (`riqa.simulate`) — FedAvg / FedProx over IID clients in
+   a single process, reproducible from this repository alone (no Flower needed).
+
+The same federated adapters also attach as a git **submodule** to
+[`enerfl-benchmarking`](../enerfl-benchmarking), which adds EnerFL energy
+profiling on top of the identical FL maths.
 
 Built on the reproduced EyeQ/MCF-Net baseline: a shared extractor with the
 general Good/Usable/Reject head, plus attribute heads and taxonomy harmonisation
-for the multi-dataset clients (BRSET/DeepDRiD/MSHF). Masked aggregation and the
-multi-dataset loaders come next.
+for the multi-dataset clients (BRSET/DeepDRiD/MSHF). Masked aggregation
+(`aggregate.py`) and the multi-dataset loaders are in place; the EnerFL benchmark
+coupling is next.
 
 ## Design choices
 
@@ -40,7 +42,10 @@ src/riqa/
   metric.py      # compute_metric (quadratic kappa, per-class F1/AUC, ...)
   config.py      # RiqaConfig (defaults = tuned recipe); from_mapping for Flower run_config
   engine.py      # train_one_epoch / evaluate (pure torch; optional FedProx term)
+  aggregate.py   # masked weighted FedAvg (one source of truth, server-side)
   federated.py   # adapters for enerfl-benchmarking (no Flower import)
+  simulate.py    # self-contained federated runner (FedAvg/FedProx, no Flower)
+  repro.py       # determinism (seeding) + run records
   train.py       # standalone centralised CLI
   fundus_prep.py # EyeQ FOV crop (vendored; OpenCV)
   preprocess.py  # offline preprocessing CLI (raw -> processed PNGs + filtered CSV)
@@ -80,7 +85,7 @@ Every client trains one shared model, `dense121_mcs_attr` (all attribute heads
 plus the general head). EyeQ trains the general head (`train_one_epoch`); an
 attribute client trains only the heads it annotates (`train_one_epoch_attr` with
 `masked_attribute_loss`), so the other heads get no gradient and are reconciled
-by masked aggregation on the server, which comes next. `federated.py` exposes
+by masked aggregation (`aggregate.py`). `federated.py` exposes
 `build_model_attr`, `build_attr_dataloaders`, `local_train_attr` and
 `local_evaluate_attr` (per-attribute accuracy / F1) for the benchmark glue.
 
@@ -118,9 +123,30 @@ python -m riqa.train \
   --epochs 60 --batch-size 16
 ```
 
+## Federated training (self-contained)
+
+`riqa.simulate` runs FedAvg / FedProx in a single process, so the federated
+results are reproducible from this repository alone, without Flower or the
+benchmark. It shards one dataset IID across virtual clients, trains each with the
+same adapters the benchmark uses, and aggregates with masked `aggregate.fedavg`.
+
+```bash
+python -m riqa.simulate --rounds 20 --clients 4 --algo fedprox --proximal-mu 0.1 \
+  --train-csv /data/EyeQ/Label_EyeQ_train.filtered.csv --train-images-dir /data/EyeQ/train \
+  --test-csv  /data/EyeQ/Label_EyeQ_test.filtered.csv  --test-images-dir  /data/EyeQ/test \
+  --seed 0 --record runs/fedprox.json
+```
+
+Everything is deterministic for a given `--seed`: `repro.seed_everything` seeds
+Python / NumPy / PyTorch and turns on deterministic algorithms, and the
+DataLoaders seed their worker processes, so the same seed reproduces the same
+weights (a test asserts it). `--record` writes a JSON pinning the metrics to the
+seed, config and package version.
+
 ## Federated use (enerfl-benchmarking)
 
-Add as a submodule and let the benchmark import it:
+The benchmark reuses the same `federated.py` adapters and `aggregate.fedavg`,
+adding EnerFL energy profiling. Add as a submodule and let it import `riqa`:
 
 ```bash
 cd enerfl-benchmarking
