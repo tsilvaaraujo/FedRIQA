@@ -9,12 +9,19 @@ and evaluates the global model each round. Deterministic for a given ``--seed``.
                             --train-csv ... --train-images-dir ... \
                             --test-csv  ... --test-images-dir  ...
 
+With ``--federation FILE`` it instead runs the heterogeneous experiment: one
+dataset per client (EyeQ the general head, each attribute client its annotated
+heads) training a shared attribute model, aggregated head by head over just the
+clients that label each head.
+
 The enerfl-benchmarking coupling adds energy profiling on top; the FL maths here
 is the shared source of truth.
 """
 import argparse
 import copy
+import json
 from collections import OrderedDict
+from dataclasses import fields, replace
 
 import torch
 import torch.nn as nn
@@ -215,6 +222,105 @@ def run_scaffold(cfg: RiqaConfig, num_clients: int, rounds: int):
     return metrics
 
 
+def load_federation(path: str, base_cfg: RiqaConfig):
+    """Build one :class:`RiqaConfig` per client from a JSON federation file.
+
+    Each entry overrides ``base_cfg`` with a ``dataset`` and its data paths, so the
+    clients share hyperparameters but carry their own dataset. This is the
+    heterogeneous experiment: one dataset per client, not a dataset partitioned.
+    """
+    valid = {f.name for f in fields(base_cfg)}
+    with open(path, encoding="utf-8") as fh:
+        specs = json.load(fh)
+    if not isinstance(specs, list) or not specs:
+        raise ValueError("federation file must be a non-empty JSON list of client specs")
+    clients = []
+    for i, spec in enumerate(specs):
+        unknown = set(spec) - valid
+        if unknown:
+            raise ValueError(f"client {i}: unknown field(s) {sorted(unknown)}")
+        if "dataset" not in spec:
+            raise ValueError(f"client {i}: missing 'dataset'")
+        clients.append(replace(base_cfg, **spec))
+    return clients
+
+
+def _client_runtime(client_cfg: RiqaConfig):
+    attr = _is_attr(client_cfg)
+    test_full = _load_test(client_cfg)
+    return {
+        "cfg": client_cfg,
+        "train_ds": _load_train(client_cfg),
+        "test_loader": _loader(test_full, client_cfg, shuffle=False, seed=client_cfg.seed)
+        if test_full is not None else None,
+        "local_train": fed.local_train_attr if attr else fed.local_train,
+        "local_eval": fed.local_evaluate_attr if attr else fed.local_evaluate,
+    }
+
+
+def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float = 0.0,
+                   aggregator=None, model=None):
+    """Federated training with one dataset per client on a shared attribute model.
+
+    Every client trains the same ``dense121_mcs_attr`` but only the heads it has
+    labels for (EyeQ the general head, each attribute client its annotated heads),
+    so masked aggregation combines each head over just its annotators and the
+    backbone over all. Returns the final-round metrics, keyed by dataset.
+    """
+    seed_everything(cfg.seed)
+    if aggregator is None:
+        aggregator = lambda updates, base: fedavg(updates, base)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    global_model = (model if model is not None else fed.build_model_attr(cfg)).to(device)
+    local_model = copy.deepcopy(global_model)
+    clients = [_client_runtime(cc) for cc in client_cfgs]
+    num_clients = len(clients)
+
+    metrics = {}
+    for rnd in range(rounds):
+        base = _snapshot(global_model)
+        updates = []
+        for cid, client in enumerate(clients):
+            local_model.load_state_dict(base)
+            local_model.zero_grad(set_to_none=True)
+            loader = _loader(client["train_ds"], client["cfg"], shuffle=True,
+                             seed=cfg.seed + rnd * num_clients + cid)
+            stats = client["local_train"](local_model, loader, client["cfg"], device,
+                                          proximal_mu=proximal_mu)
+            updates.append({
+                "params": _snapshot(local_model),
+                "num_examples": stats["num-examples"],
+                "num_steps": max(client["cfg"].local_epochs, 1) * len(loader),
+                "mask": trained_param_mask(local_model),
+                "train_loss": stats.get("train_loss"),
+            })
+
+        global_model.load_state_dict(aggregator(updates, base))
+
+        metrics = {"round": rnd + 1}
+        for client in clients:
+            if client["test_loader"] is None:
+                continue
+            evaluated = client["local_eval"](global_model, client["test_loader"], client["cfg"], device)
+            for k, v in evaluated.items():
+                metrics[f"{client['cfg'].dataset}/{k}"] = v
+        _log_federation(metrics, rnd + 1, [c["cfg"].dataset for c in clients])
+
+    return metrics
+
+
+def _log_federation(metrics: dict, rnd: int, datasets) -> None:
+    parts = []
+    for d in datasets:
+        if f"{d}/kappa" in metrics:
+            parts.append(f"{d} kappa={metrics[f'{d}/kappa']:.4f}")
+        elif f"{d}/attr/macro_f1" in metrics:
+            parts.append(f"{d} macro_f1={metrics[f'{d}/attr/macro_f1']:.4f}")
+    tail = " | ".join(parts) if parts else "no test sets"
+    print(f"[federation] round {rnd} | {tail}", flush=True)
+
+
 def _log_round(metrics: dict, attr: bool) -> None:
     head = f"round {metrics['round']}"
     if attr:
@@ -240,6 +346,8 @@ def parse_args(argv=None):
     p.add_argument("--server-beta2", type=float, default=0.99)
     p.add_argument("--server-tau", type=float, default=1e-3)
     p.add_argument("--dataset", default="EyeQ")
+    p.add_argument("--federation", default=None,
+                   help="JSON file, one entry per client (dataset + paths); the heterogeneous run")
     p.add_argument("--local-epochs", type=int, default=1)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=0.004)
@@ -263,15 +371,26 @@ def main(argv=None):
         train_csv=args.train_csv, test_csv=args.test_csv,
         train_images_dir=args.train_images_dir, test_images_dir=args.test_images_dir,
     )
-    if args.algo == "scaffold":
+    if args.federation:
+        if args.algo == "scaffold":
+            raise SystemExit("scaffold is not yet supported in --federation mode")
+        client_cfgs = load_federation(args.federation, cfg)
+        proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
+        aggregator = make_aggregator(args.algo, cfg)
+        metrics = run_federation(cfg, client_cfgs, rounds=args.rounds,
+                                 proximal_mu=proximal_mu, aggregator=aggregator)
+        extra = {"algo": args.algo, "datasets": [c.dataset for c in client_cfgs]}
+    elif args.algo == "scaffold":
         metrics = run_scaffold(cfg, num_clients=args.clients, rounds=args.rounds)
+        extra = {"algo": args.algo, "clients": args.clients}
     else:
         proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
         aggregator = make_aggregator(args.algo, cfg)
         metrics = run(cfg, num_clients=args.clients, rounds=args.rounds,
                       proximal_mu=proximal_mu, aggregator=aggregator)
+        extra = {"algo": args.algo, "clients": args.clients}
     if args.record:
-        write_run_record(args.record, cfg, metrics, extra={"algo": args.algo, "clients": args.clients})
+        write_run_record(args.record, cfg, metrics, extra=extra)
     return metrics
 
 
