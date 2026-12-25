@@ -1,0 +1,18 @@
+Bootstrap: docker
+From: python:3.11-slim
+
+%labels
+    maintainer FedRIQA
+    description "FedRIQA standalone training and federated simulation"
+
+%post
+    pip install --no-cache-dir torch torchvision --index-url {{ TORCH_INDEX }}
+    pip install --no-cache-dir numpy pandas scikit-learn pillow
+    mkdir -p /project
+
+%environment
+    export PYTHONNOUSERSITE=1
+    export PYTHONPATH="/project/src:${PYTHONPATH:-}"
+
+%runscript
+    exec python3 "$@"

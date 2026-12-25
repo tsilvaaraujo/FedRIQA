@@ -212,6 +212,31 @@ client's node has that many GPUs, each local round runs with DDP across them
 The distributed code runs on the `gloo` CPU backend in tests, so it is validated
 without a GPU; the real speedup is measured on the cluster.
 
+## Singularity / Apptainer (cluster)
+
+One image runs both the standalone trainer and the federated simulation on a
+cluster, with no Flower or benchmark needed. `singularity/build_images.sh` holds
+the torch wheel pins and builds `riqa.sif` for the chosen backend:
+
+```bash
+cd singularity
+./build_images.sh --backend rocm   # AMD (Frontier MI250X); use cuda or cpu otherwise
+```
+
+The image carries torch and the data dependencies; the repo is bind-mounted at run
+time, so code changes need no rebuild and the git commit pins the code. Run a
+federated simulation from the repo root on a GPU node:
+
+```bash
+apptainer run --rocm -B "$PWD:/project" singularity/riqa.sif \
+  -m riqa.simulate --algo fedavg --num-clients 4 --rounds 50 --seed 0 \
+  --record runs/fedavg.json
+```
+
+Use `--nv` instead of `--rocm` on NVIDIA. The torch ROCm wheel bundles its own
+runtime and `--rocm` exposes the host GPU driver, so the slim Python base is
+enough. The run record pins the backend, so AMD and NVIDIA results stay apart.
+
 ## Tests
 
 ```bash
