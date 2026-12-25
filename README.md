@@ -172,6 +172,40 @@ control variate per client (extra state, held on CPU) and corrects every local
 step. The weight is sample proportional today; a domain-balanced policy is the
 planned ablation.
 
+### Multi-dataset federation (`--federation`)
+
+The headline experiment is heterogeneous: one dataset per client, not a single
+dataset partitioned. Each client trains the same `dense121_mcs_attr` but only the
+heads it has labels for (EyeQ the general quality head, each attribute dataset its
+annotated attributes), so masked aggregation combines each head over just the
+clients that annotate it and the backbone over all. The federation is fixed; the
+sweep varies only `--algo` (with `--seed` as repetition).
+
+```bash
+python -m riqa.simulate --rounds 50 --algo fedprox --federation federation.json \
+  --seed 0 --record runs/fedprox.json
+```
+
+`federation.json` lists one entry per client, each overriding the shared config
+with its dataset and paths:
+
+```json
+[
+  {"dataset": "EyeQ", "train_csv": ".../Label_EyeQ_train.filtered.csv",
+   "train_images_dir": ".../train", "test_csv": ".../Label_EyeQ_test.filtered.csv",
+   "test_images_dir": ".../test"},
+  {"dataset": "DeepDRiD", "attr_train_labels": ".../deepdrid.csv",
+   "attr_train_images_dir": ".../images", "attr_test_labels": ".../deepdrid_test.csv",
+   "attr_test_images_dir": ".../test_images"},
+  {"dataset": "MSHF", "attr_train_labels": ".../mshf.xlsx",
+   "attr_train_images_dir": ".../images"}
+]
+```
+
+Metrics come back keyed by dataset (`EyeQ/kappa`, `DeepDRiD/attr/macro_f1`, ...).
+`--clients` and `--dataset` are ignored in this mode. SCAFFOLD here is not wired
+yet; the other aggregators all work.
+
 ## Federated use (enerfl-benchmarking)
 
 The benchmark reuses the same `federated.py` adapters and `aggregate.fedavg`,
