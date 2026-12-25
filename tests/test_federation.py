@@ -10,7 +10,9 @@ from PIL import Image
 
 from riqa import federated as F
 from riqa import simulate
+from riqa.aggregate import trained_param_mask
 from riqa.config import RiqaConfig
+from riqa.engine import train_one_epoch
 from riqa.repro import seed_everything
 
 CROP = 32
@@ -110,3 +112,38 @@ def test_load_federation_rejects_unknown_field(tmp_path):
     path.write_text(json.dumps([{"dataset": "EyeQ", "nope": 1}]))
     with pytest.raises(ValueError):
         simulate.load_federation(str(path), RiqaConfig(pretrained=False))
+
+
+def test_proximal_keeps_untrained_heads_masked():
+    # FedProx must not give a general client's attribute heads a gradient, or masked
+    # aggregation would stop excluding them (the bug that made federated fedprox NaN)
+    seed_everything(0)
+    cfg = RiqaConfig(pretrained=False, n_classes=3)
+    model = F.build_model_attr(cfg)
+    labels = torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    loader = [(torch.randn(2, 3, CROP, CROP), torch.randn(2, 3, CROP, CROP),
+               torch.randn(2, 3, CROP, CROP), labels)]
+    global_params = [p.detach().clone() for p in model.parameters()]
+
+    model.zero_grad(set_to_none=True)
+    train_one_epoch(model, loader, torch.optim.SGD(model.parameters(), lr=1e-3),
+                    torch.nn.BCELoss(), cfg.loss_w, "cpu",
+                    proximal_mu=0.1, global_params=global_params)
+
+    mask = trained_param_mask(model)
+    assert not mask["attr_heads.focus.0.weight"]
+
+
+def test_scaffold_federation_runs_and_masks(eyeq_dir, deepdrid_dir):
+    base, clients = _federation(eyeq_dir, deepdrid_dir)
+    seed_everything(base.seed)
+    model = F.build_model_attr(base)
+    focus0 = model.attr_heads["focus"][0].weight.detach().clone()
+    clarity0 = model.attr_heads["clarity"][0].weight.detach().clone()
+
+    metrics = simulate.run_scaffold_federation(base, clients, rounds=1, model=model)
+
+    assert "EyeQ/accuracy" in metrics and "DeepDRiD/attr/macro_f1" in metrics
+    # the control-variate correction only touches params with a gradient, so masking holds
+    assert torch.allclose(model.attr_heads["focus"][0].weight, focus0)
+    assert not torch.allclose(model.attr_heads["clarity"][0].weight, clarity0)

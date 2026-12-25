@@ -248,6 +248,10 @@ def load_federation(path: str, base_cfg: RiqaConfig):
 def _client_runtime(client_cfg: RiqaConfig):
     attr = _is_attr(client_cfg)
     test_full = _load_test(client_cfg)
+    if attr:
+        batch_loss = engine.attr_batch_loss(attributes_for(client_cfg.dataset))
+    else:
+        batch_loss = engine.general_batch_loss(client_cfg.loss_w, nn.BCELoss(reduction="mean"))
     return {
         "cfg": client_cfg,
         "train_ds": _load_train(client_cfg),
@@ -255,6 +259,7 @@ def _client_runtime(client_cfg: RiqaConfig):
         if test_full is not None else None,
         "local_train": fed.local_train_attr if attr else fed.local_train,
         "local_eval": fed.local_evaluate_attr if attr else fed.local_evaluate,
+        "batch_loss": batch_loss,
     }
 
 
@@ -306,6 +311,74 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
             for k, v in evaluated.items():
                 metrics[f"{client['cfg'].dataset}/{k}"] = v
         _log_federation(metrics, rnd + 1, [c["cfg"].dataset for c in clients])
+
+    return metrics
+
+
+def run_scaffold_federation(cfg: RiqaConfig, client_cfgs, rounds: int, model=None):
+    """SCAFFOLD over the heterogeneous federation (one dataset per client).
+
+    Like :func:`run_federation` but each client corrects its local gradients with
+    the control variates ``(c - c_i)`` and uses its own batch loss (EyeQ the
+    general head, each attribute client its annotated heads). The correction only
+    touches parameters that have a gradient, so masking still holds: an untrained
+    head gets no correction and stays out of the aggregation.
+    """
+    seed_everything(cfg.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    global_model = (model if model is not None else fed.build_model_attr(cfg)).to(device)
+    local_model = copy.deepcopy(global_model)
+    clients = [_client_runtime(cc) for cc in client_cfgs]
+    num_clients = len(clients)
+
+    c = {n: torch.zeros_like(p, device="cpu") for n, p in global_model.named_parameters()}
+    c_locals = [{n: t.clone() for n, t in c.items()} for _ in range(num_clients)]
+
+    metrics = {}
+    for rnd in range(rounds):
+        base = _snapshot(global_model)
+        updates = []
+        dc_sum = {n: torch.zeros_like(t) for n, t in c.items()}
+        for cid, client in enumerate(clients):
+            ccfg = client["cfg"]
+            local_model.load_state_dict(base)
+            local_model.zero_grad(set_to_none=True)
+            loader = _loader(client["train_ds"], ccfg, shuffle=True,
+                             seed=cfg.seed + rnd * num_clients + cid)
+            optimizer = fed.make_optimizer(local_model, ccfg)
+            c_i = c_locals[cid]
+
+            steps = 0
+            for _ in range(max(ccfg.local_epochs, 1)):
+                steps += engine.train_one_epoch_scaffold(
+                    local_model, loader, optimizer, device, c, c_i, client["batch_loss"])
+
+            y = _snapshot(local_model)
+            mask = trained_param_mask(local_model)
+            new_c_i = {}
+            for n, ci in c_i.items():
+                if steps > 0 and mask.get(n, False):
+                    nc = ci - c[n] + (base[n] - y[n]) / (steps * ccfg.lr)
+                else:
+                    nc = ci
+                dc_sum[n] += nc - ci
+                new_c_i[n] = nc
+            c_locals[cid] = new_c_i
+            updates.append({"params": y, "num_examples": len(client["train_ds"]), "mask": mask})
+
+        global_model.load_state_dict(fedavg(updates, base))
+        for n in c:
+            c[n] += dc_sum[n] / num_clients
+
+        metrics = {"round": rnd + 1}
+        for client in clients:
+            if client["test_loader"] is None:
+                continue
+            evaluated = client["local_eval"](global_model, client["test_loader"], client["cfg"], device)
+            for k, v in evaluated.items():
+                metrics[f"{client['cfg'].dataset}/{k}"] = v
+        _log_federation(metrics, rnd + 1, [cl["cfg"].dataset for cl in clients])
 
     return metrics
 
@@ -372,13 +445,14 @@ def main(argv=None):
         train_images_dir=args.train_images_dir, test_images_dir=args.test_images_dir,
     )
     if args.federation:
-        if args.algo == "scaffold":
-            raise SystemExit("scaffold is not yet supported in --federation mode")
         client_cfgs = load_federation(args.federation, cfg)
-        proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
-        aggregator = make_aggregator(args.algo, cfg)
-        metrics = run_federation(cfg, client_cfgs, rounds=args.rounds,
-                                 proximal_mu=proximal_mu, aggregator=aggregator)
+        if args.algo == "scaffold":
+            metrics = run_scaffold_federation(cfg, client_cfgs, rounds=args.rounds)
+        else:
+            proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
+            aggregator = make_aggregator(args.algo, cfg)
+            metrics = run_federation(cfg, client_cfgs, rounds=args.rounds,
+                                     proximal_mu=proximal_mu, aggregator=aggregator)
         extra = {"algo": args.algo, "datasets": [c.dataset for c in client_cfgs]}
     elif args.algo == "scaffold":
         metrics = run_scaffold(cfg, num_clients=args.clients, rounds=args.rounds)
