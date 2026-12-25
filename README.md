@@ -145,6 +145,11 @@ DataLoaders seed their worker processes, so the same seed reproduces the same
 weights (a test asserts it). `--record` writes a JSON pinning the metrics to the
 seed, config and package version.
 
+The GPU path runs on both CUDA (NVIDIA) and ROCm (AMD, e.g. Frontier's MI250X)
+with no code change: the backend is auto-detected, the one CUDA-only determinism
+knob (`CUBLAS_WORKSPACE_CONFIG`) is set only there, and each run record pins the
+backend and torch build so AMD and NVIDIA results stay distinguishable.
+
 ### Aggregation methods (`--algo`)
 
 All are *masked*: a parameter is combined only over the clients that trained it,
