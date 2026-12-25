@@ -28,6 +28,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Subset
 
 from . import engine
+from . import explain
 from . import federated as fed
 from . import transforms as T
 from .aggregate import ServerOptimizer, aggregate_delta, fedavg, fednova, trained_param_mask
@@ -195,7 +196,8 @@ def run_scaffold(cfg: RiqaConfig, num_clients: int, rounds: int):
 
             steps = 0
             for _ in range(max(cfg.local_epochs, 1)):
-                steps += engine.train_one_epoch_scaffold(local_model, loader, optimizer, device, c, c_i, batch_loss)
+                steps += engine.train_one_epoch_scaffold(local_model, loader, optimizer, device, c, c_i,
+                                                          batch_loss, max_grad_norm=cfg.max_grad_norm)
 
             y = _snapshot(local_model)
             mask = trained_param_mask(local_model)
@@ -352,7 +354,8 @@ def run_scaffold_federation(cfg: RiqaConfig, client_cfgs, rounds: int, model=Non
             steps = 0
             for _ in range(max(ccfg.local_epochs, 1)):
                 steps += engine.train_one_epoch_scaffold(
-                    local_model, loader, optimizer, device, c, c_i, client["batch_loss"])
+                    local_model, loader, optimizer, device, c, c_i, client["batch_loss"],
+                    max_grad_norm=ccfg.max_grad_norm)
 
             y = _snapshot(local_model)
             mask = trained_param_mask(local_model)
@@ -465,6 +468,9 @@ def main(argv=None):
         extra = {"algo": args.algo, "clients": args.clients}
     if args.record:
         write_run_record(args.record, cfg, metrics, extra=extra)
+    table = explain.format_attribute_table(metrics)
+    if table:
+        print(table, flush=True)
     return metrics
 
 

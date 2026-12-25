@@ -30,6 +30,7 @@ class RiqaConfig:
     momentum: float = 0.9
     weight_decay: float = 1e-4
     nesterov: bool = True
+    max_grad_norm: float = 0.0  # 0 disables gradient-norm clipping
     batch_size: int = 4
     loss_w: List[float] = field(default_factory=lambda: [0.1, 0.1, 0.1, 0.1, 0.6])
     class_weighted: bool = False

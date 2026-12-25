@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
-from sklearn.metrics import f1_score
+from sklearn.metrics import balanced_accuracy_score, f1_score, roc_auc_score
 
 from . import taxonomy as tax
 from .loss import masked_attribute_loss, mcf_loss
@@ -27,6 +27,12 @@ def _add_proximal_grad(model, global_params: Sequence[torch.Tensor], proximal_mu
             local_p.grad.add_(proximal_mu * (local_p.detach() - global_p.to(local_p.grad.device)))
 
 
+def _clip_grads(model, max_grad_norm: float) -> None:
+    """Clip the gradient norm in place; a non-positive ``max_grad_norm`` is a no-op."""
+    if max_grad_norm and max_grad_norm > 0:
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
+
+
 def train_one_epoch(
     model,
     loader,
@@ -36,6 +42,7 @@ def train_one_epoch(
     device,
     proximal_mu: float = 0.0,
     global_params: Optional[Sequence[torch.Tensor]] = None,
+    max_grad_norm: float = 0.0,
 ) -> float:
     """One local epoch; returns the mean per-batch loss.
 
@@ -57,6 +64,7 @@ def train_one_epoch(
         loss.backward()
         if proximal_mu > 0 and global_params is not None:
             _add_proximal_grad(model, global_params, proximal_mu)
+        _clip_grads(model, max_grad_norm)
         optimizer.step()
 
         running += loss.item()
@@ -113,6 +121,7 @@ def train_one_epoch_attr(
     proximal_mu: float = 0.0,
     global_params: Optional[Sequence[torch.Tensor]] = None,
     attr_criterion=None,
+    max_grad_norm: float = 0.0,
 ) -> float:
     """One local epoch over the attribute heads in ``present`` (masked loss).
 
@@ -132,6 +141,7 @@ def train_one_epoch_attr(
         loss.backward()
         if proximal_mu > 0 and global_params is not None:
             _add_proximal_grad(model, global_params, proximal_mu)
+        _clip_grads(model, max_grad_norm)
         optimizer.step()
 
         running += loss.item()
@@ -142,7 +152,12 @@ def train_one_epoch_attr(
 
 @torch.no_grad()
 def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, float]:
-    """Per-attribute accuracy and F1 (threshold 0.5), plus macro-F1 over ``present``."""
+    """Per-attribute AUROC, balanced accuracy, accuracy and F1, plus their macros.
+
+    AUROC is threshold-free (the head's probability) and is reported only where the
+    test set holds both classes for that attribute; the macros average over the
+    attributes that have each metric.
+    """
     model.eval()
     probs = {a: [] for a in present}
     gts = {a: [] for a in present}
@@ -155,17 +170,27 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
             gts[a].append(attr[:, tax.attribute_index(a)].cpu())
 
     out: Dict[str, float] = {}
-    f1s = []
+    f1s, aurocs, baccs = [], [], []
     for a in present:
         if not probs[a]:
             continue
-        pred = (torch.cat(probs[a]).numpy() >= 0.5).astype(int)
+        score = torch.cat(probs[a]).numpy()
         true = torch.cat(gts[a]).numpy().astype(int)
+        pred = (score >= 0.5).astype(int)
         out[f"attr/{a}/acc"] = float((pred == true).mean())
         out[f"attr/{a}/f1"] = float(f1_score(true, pred, zero_division=0))
+        out[f"attr/{a}/balanced_acc"] = float(balanced_accuracy_score(true, pred))
         f1s.append(out[f"attr/{a}/f1"])
+        baccs.append(out[f"attr/{a}/balanced_acc"])
+        if len(np.unique(true)) == 2 and np.isfinite(score).all():
+            out[f"attr/{a}/auroc"] = float(roc_auc_score(true, score))
+            aurocs.append(out[f"attr/{a}/auroc"])
     if f1s:
         out["attr/macro_f1"] = float(np.mean(f1s))
+    if baccs:
+        out["attr/macro_balanced_acc"] = float(np.mean(baccs))
+    if aurocs:
+        out["attr/macro_auroc"] = float(np.mean(aurocs))
     return out
 
 
@@ -198,7 +223,7 @@ def _apply_control_correction(model, c: Dict[str, torch.Tensor], c_i: Dict[str, 
             p.grad += (c[name] - c_i[name]).to(p.grad.device)
 
 
-def train_one_epoch_scaffold(model, loader, optimizer, device, c, c_i, batch_loss) -> int:
+def train_one_epoch_scaffold(model, loader, optimizer, device, c, c_i, batch_loss, max_grad_norm: float = 0.0) -> int:
     """One SCAFFOLD epoch; returns the number of local steps.
 
     Each gradient is corrected by the control variates ``(c - c_i)`` before the
@@ -212,6 +237,7 @@ def train_one_epoch_scaffold(model, loader, optimizer, device, c, c_i, batch_los
         loss = batch_loss(model, batch, device)
         loss.backward()
         _apply_control_correction(model, c, c_i)
+        _clip_grads(model, max_grad_norm)
         optimizer.step()
         steps += 1
     return steps

@@ -45,7 +45,8 @@ def deepdrid_dir(tmp_path):
 
 def _federation(eyeq_dir, deepdrid_dir):
     base = RiqaConfig(pretrained=False, batch_size=2, crop_size=CROP, num_workers=0,
-                      local_epochs=1, seed=0, lr=1e-3, momentum=0.0, nesterov=False)
+                      local_epochs=1, seed=0, lr=1e-3, momentum=0.0, nesterov=False,
+                      max_grad_norm=1.0)
     eyeq = replace(base, dataset="EyeQ",
                    train_csv=eyeq_dir["train_csv"], train_images_dir=eyeq_dir["train_images_dir"],
                    test_csv=eyeq_dir["test_csv"], test_images_dir=eyeq_dir["test_images_dir"])
@@ -72,10 +73,10 @@ def test_federation_masks_unannotated_heads(eyeq_dir, deepdrid_dir):
 
     simulate.run_federation(base, clients, rounds=1, model=model)
 
-    # no client annotates focus -> masked out of aggregation -> unchanged
-    assert torch.allclose(model.attr_heads["focus"][0].weight, focus0)
-    # DeepDRiD annotates clarity -> its head is trained and aggregated
-    assert not torch.allclose(model.attr_heads["clarity"][0].weight, clarity0)
+    # no client annotates focus -> masked out of aggregation -> bit-for-bit unchanged
+    assert torch.equal(model.attr_heads["focus"][0].weight, focus0)
+    # DeepDRiD annotates clarity -> its head is trained and aggregated (changed at all)
+    assert not torch.equal(model.attr_heads["clarity"][0].weight, clarity0)
 
 
 def test_federation_is_deterministic(eyeq_dir, deepdrid_dir):
@@ -134,6 +135,22 @@ def test_proximal_keeps_untrained_heads_masked():
     assert not mask["attr_heads.focus.0.weight"]
 
 
+def test_grad_clipping_keeps_training_finite_under_large_lr():
+    # a large lr would blow an unclipped from-scratch step up to NaN; clipping the
+    # gradient norm bounds every update so the weights stay finite
+    seed_everything(0)
+    cfg = RiqaConfig(pretrained=False, n_classes=3)
+    model = F.build_model_attr(cfg)
+    labels = torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    batch = (torch.randn(2, 3, CROP, CROP), torch.randn(2, 3, CROP, CROP),
+             torch.randn(2, 3, CROP, CROP), labels)
+
+    train_one_epoch(model, [batch, batch, batch], torch.optim.SGD(model.parameters(), lr=10.0),
+                    torch.nn.BCELoss(), cfg.loss_w, "cpu", max_grad_norm=1.0)
+
+    assert all(torch.isfinite(p).all() for p in model.parameters())
+
+
 def test_scaffold_federation_runs_and_masks(eyeq_dir, deepdrid_dir):
     base, clients = _federation(eyeq_dir, deepdrid_dir)
     seed_everything(base.seed)
@@ -145,5 +162,5 @@ def test_scaffold_federation_runs_and_masks(eyeq_dir, deepdrid_dir):
 
     assert "EyeQ/accuracy" in metrics and "DeepDRiD/attr/macro_f1" in metrics
     # the control-variate correction only touches params with a gradient, so masking holds
-    assert torch.allclose(model.attr_heads["focus"][0].weight, focus0)
-    assert not torch.allclose(model.attr_heads["clarity"][0].weight, clarity0)
+    assert torch.equal(model.attr_heads["focus"][0].weight, focus0)
+    assert not torch.equal(model.attr_heads["clarity"][0].weight, clarity0)

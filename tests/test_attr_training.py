@@ -44,7 +44,8 @@ def deepdrid_dir(tmp_path):
 def _attr_cfg(deepdrid_dir):
     return RiqaConfig(
         pretrained=False, batch_size=2, crop_size=CROP, num_workers=0,
-        local_epochs=1, seed=0, dataset="DeepDRiD",
+        local_epochs=1, seed=0, dataset="DeepDRiD", momentum=0.0, nesterov=False,
+        max_grad_norm=1.0,
         attr_train_labels=deepdrid_dir["csv"], attr_train_images_dir=deepdrid_dir["images"],
         attr_test_labels=deepdrid_dir["csv"], attr_test_images_dir=deepdrid_dir["images"],
     )
@@ -85,7 +86,11 @@ def test_evaluate_attr_reports_per_attribute(deepdrid_dir):
     metrics = evaluate_attr(model, loader, "cpu", attributes_for("DeepDRiD"))
     for a in attributes_for("DeepDRiD"):
         assert f"attr/{a}/acc" in metrics and f"attr/{a}/f1" in metrics
-    assert "attr/macro_f1" in metrics
+        assert f"attr/{a}/balanced_acc" in metrics
+    assert "attr/macro_f1" in metrics and "attr/macro_balanced_acc" in metrics
+    for key, value in metrics.items():
+        if "auroc" in key:
+            assert 0.0 <= value <= 1.0
 
 
 def test_federated_attr_roundtrip_with_fedprox(deepdrid_dir):
