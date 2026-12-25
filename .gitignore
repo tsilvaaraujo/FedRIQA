@@ -16,6 +16,7 @@ scripts/job_list.txt
 scripts/array_params.txt
 scripts/logs/
 scripts/conf/*.env
+scripts/conf/federation.json
 *.sif
 *.tar
 *.pth

@@ -62,13 +62,24 @@ under `RESULTS_DIR`, pinning the metrics to the seed, backend and config.
 
 Edit `conf/experiments.conf` (every value is also overridable from the environment):
 
-- `TASKS` `simulate` and/or `central`
+- `TASKS` `federation` (the headline), `simulate` and/or `central`
 - `ALGOS` any of `fedavg fedprox fedavgm fedadam fedyogi fedadagrad fednova scaffold`
-- `DATASETS`, `SEEDS`, `CLIENTS`, `ROUNDS`
+- `SEEDS`, `ROUNDS`
 
-`fedprox` gets `PROXIMAL_MU`; the adaptive server optimisers get `ADAPTIVE_SERVER_LR`
-(smaller than the default of 1). Regenerate with `generate_job_list.sh` or
-`submit.sh --regen`.
+The **federation** task is the heterogeneous experiment: the datasets are the
+clients (fixed), so the grid is only `ALGOS x SEEDS`. The set of clients comes from
+`FEDERATION_FILE`, a JSON with one entry per client and its in-container paths. Copy
+the example, edit the paths to match `DATA_BINDS`, and place it where the config
+points (default `/project/scripts/conf/federation.json`):
+
+```bash
+cp scripts/conf/federation.example.json scripts/conf/federation.json
+```
+
+`simulate` (one dataset partitioned IID across `CLIENTS`) and `central` are
+single-dataset baselines and use `DATASETS` / `CLIENTS`. `fedprox` gets
+`PROXIMAL_MU`; the adaptive server optimisers get `ADAPTIVE_SERVER_LR` (smaller than
+the default of 1). Regenerate with `generate_job_list.sh` or `submit.sh --regen`.
 
 ## Notes
 

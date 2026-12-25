@@ -1,0 +1,21 @@
+[
+  {
+    "dataset": "EyeQ",
+    "train_csv": "/data/eyeq/Label_EyeQ_train.filtered.csv",
+    "train_images_dir": "/data/eyeq/train",
+    "test_csv": "/data/eyeq/Label_EyeQ_test.filtered.csv",
+    "test_images_dir": "/data/eyeq/test"
+  },
+  {
+    "dataset": "DeepDRiD",
+    "attr_train_labels": "/data/deepdrid/train.csv",
+    "attr_train_images_dir": "/data/deepdrid/train",
+    "attr_test_labels": "/data/deepdrid/test.csv",
+    "attr_test_images_dir": "/data/deepdrid/test"
+  },
+  {
+    "dataset": "MSHF",
+    "attr_train_labels": "/data/mshf/labels.xlsx",
+    "attr_train_images_dir": "/data/mshf/images"
+  }
+]
