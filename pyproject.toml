@@ -25,6 +25,7 @@ datasets = ["openpyxl>=3.0"]  # read the MSHF .xlsx quality scores
 
 [project.scripts]
 riqa-train = "riqa.train:main"
+riqa-simulate = "riqa.simulate:main"
 riqa-preprocess = "riqa.preprocess:main"
 
 [tool.hatch.build.targets.wheel]

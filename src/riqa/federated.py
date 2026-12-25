@@ -21,6 +21,7 @@ from .data import iid_partition, load_deepdrid, load_mshf, load_split
 from .engine import evaluate, evaluate_attr, train_one_epoch, train_one_epoch_attr
 from .metric import compute_metric
 from .model import dense121_mcs, dense121_mcs_attr
+from .repro import seed_worker, seeded_generator
 from .taxonomy import ATTRIBUTES, attributes_for
 
 
@@ -69,6 +70,8 @@ def build_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConfig):
         shuffle=True,
         num_workers=cfg.num_workers,
         pin_memory=True,
+        generator=seeded_generator(cfg.seed + partition_id),
+        worker_init_fn=seed_worker if cfg.num_workers > 0 else None,
     )
 
     testloader = None
@@ -87,6 +90,7 @@ def build_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConfig):
             shuffle=False,
             num_workers=cfg.num_workers,
             pin_memory=True,
+            worker_init_fn=seed_worker if cfg.num_workers > 0 else None,
         )
 
     return trainloader, testloader
@@ -235,6 +239,8 @@ def build_attr_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConf
         Subset(train_full, train_idx),
         batch_size=cfg.batch_size, shuffle=True,
         num_workers=cfg.num_workers, pin_memory=True,
+        generator=seeded_generator(cfg.seed + partition_id),
+        worker_init_fn=seed_worker if cfg.num_workers > 0 else None,
     )
 
     testloader = None
@@ -245,6 +251,7 @@ def build_attr_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConf
             Subset(test_full, test_idx),
             batch_size=cfg.batch_size, shuffle=False,
             num_workers=cfg.num_workers, pin_memory=True,
+            worker_init_fn=seed_worker if cfg.num_workers > 0 else None,
         )
 
     return trainloader, testloader

@@ -29,12 +29,7 @@ from .data import load_split
 from .engine import evaluate, train_one_epoch
 from .metric import compute_metric
 from .model import dense121_mcs
-
-
-def set_seed(seed: int) -> None:
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    torch.cuda.manual_seed_all(seed)
+from .repro import seed_everything, seed_worker, seeded_generator
 
 
 def _warmup_lr(optimizer, epoch, warmup_epochs, base_lr):
@@ -126,7 +121,7 @@ def main(argv=None) -> float:
             torch.cuda.set_device(device)
     else:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    set_seed(cfg.seed)  # same seed on every rank -> identical model init
+    seed_everything(cfg.seed)  # same seed on every rank -> identical model init
 
     if not cfg.train_csv or not cfg.train_images_dir:
         raise SystemExit("train CSV / images dir required (flags or EYEQ_* env)")
@@ -142,6 +137,8 @@ def main(argv=None) -> float:
     train_loader = DataLoader(
         train_ds, batch_size=cfg.batch_size, shuffle=(train_sampler is None),
         sampler=train_sampler, num_workers=cfg.num_workers, pin_memory=True,
+        generator=seeded_generator(cfg.seed) if train_sampler is None else None,
+        worker_init_fn=seed_worker if cfg.num_workers > 0 else None,
     )
     test_loader = None
     if cfg.test_csv and cfg.test_images_dir and D.is_main():
@@ -153,6 +150,7 @@ def main(argv=None) -> float:
         test_loader = DataLoader(
             test_ds, batch_size=cfg.batch_size, shuffle=False,
             num_workers=cfg.num_workers, pin_memory=True,
+            worker_init_fn=seed_worker if cfg.num_workers > 0 else None,
         )
 
     model = dense121_mcs(n_class=cfg.n_classes, pretrained=cfg.pretrained).to(device)
