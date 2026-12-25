@@ -161,3 +161,51 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
     if f1s:
         out["attr/macro_f1"] = float(np.mean(f1s))
     return out
+
+
+def general_batch_loss(loss_w: Sequence[float], criterion):
+    """Closure ``(model, batch, device) -> loss`` for the general MCF heads."""
+    def loss_fn(model, batch, device):
+        img_a, img_b, img_c, labels = batch
+        img_a = img_a.to(device, non_blocking=True)
+        img_b = img_b.to(device, non_blocking=True)
+        img_c = img_c.to(device, non_blocking=True)
+        labels = labels.to(device, non_blocking=True)
+        outputs = model(img_a, img_b, img_c)
+        return mcf_loss(outputs[: len(loss_w)], labels, loss_w, criterion)
+    return loss_fn
+
+
+def attr_batch_loss(present: Sequence[str], attr_criterion=None):
+    """Closure ``(model, batch, device) -> loss`` for the masked attribute heads."""
+    def loss_fn(model, batch, device):
+        img_a, img_b, img_c = _attr_views(batch, device)
+        targets = _attr_targets(batch, present, device)
+        attr_out = model(img_a, img_b, img_c)[-1]
+        return masked_attribute_loss(attr_out, targets, present, attr_criterion)
+    return loss_fn
+
+
+def _apply_control_correction(model, c: Dict[str, torch.Tensor], c_i: Dict[str, torch.Tensor]) -> None:
+    for name, p in model.named_parameters():
+        if p.grad is not None:
+            p.grad += (c[name] - c_i[name]).to(p.grad.device)
+
+
+def train_one_epoch_scaffold(model, loader, optimizer, device, c, c_i, batch_loss) -> int:
+    """One SCAFFOLD epoch; returns the number of local steps.
+
+    Each gradient is corrected by the control variates ``(c - c_i)`` before the
+    step, countering client drift. The correction only reaches parameters that got
+    a gradient, so an attribute client still leaves the heads it does not train.
+    """
+    model.train()
+    steps = 0
+    for batch in loader:
+        optimizer.zero_grad()
+        loss = batch_loss(model, batch, device)
+        loss.backward()
+        _apply_control_correction(model, c, c_i)
+        optimizer.step()
+        steps += 1
+    return steps
