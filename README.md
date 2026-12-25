@@ -203,8 +203,9 @@ with its dataset and paths:
 ```
 
 Metrics come back keyed by dataset (`EyeQ/kappa`, `DeepDRiD/attr/macro_f1`, ...).
-`--clients` and `--dataset` are ignored in this mode. SCAFFOLD here is not wired
-yet; the other aggregators all work.
+`--clients` and `--dataset` are ignored in this mode. Every aggregator works here,
+SCAFFOLD included (each client corrects its gradients with the control variates and
+uses its own general or attribute loss).
 
 ## Federated use (enerfl-benchmarking)
 

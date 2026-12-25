@@ -14,11 +14,17 @@ from . import taxonomy as tax
 from .loss import masked_attribute_loss, mcf_loss
 
 
-def _proximal_term(model, global_params: Sequence[torch.Tensor]) -> torch.Tensor:
-    term = 0.0
+def _add_proximal_grad(model, global_params: Sequence[torch.Tensor], proximal_mu: float) -> None:
+    """Add the FedProx gradient ``mu * (p - p_global)`` to already-trained parameters.
+
+    Only parameters that already carry a gradient from the task loss are touched, so
+    a client's untrained heads stay gradient-free and masked aggregation still
+    excludes them. Adding the term to the loss instead would give every parameter a
+    gradient and break the mask.
+    """
     for local_p, global_p in zip(model.parameters(), global_params):
-        term = term + (local_p - global_p).norm(2) ** 2
-    return term
+        if local_p.grad is not None:
+            local_p.grad.add_(proximal_mu * (local_p.detach() - global_p.to(local_p.grad.device)))
 
 
 def train_one_epoch(
@@ -48,9 +54,9 @@ def train_one_epoch(
         optimizer.zero_grad()
         outputs = model(img_a, img_b, img_c)
         loss = mcf_loss(outputs[: len(loss_w)], labels, loss_w, criterion)
-        if proximal_mu > 0 and global_params is not None:
-            loss = loss + (proximal_mu / 2.0) * _proximal_term(model, global_params)
         loss.backward()
+        if proximal_mu > 0 and global_params is not None:
+            _add_proximal_grad(model, global_params, proximal_mu)
         optimizer.step()
 
         running += loss.item()
@@ -123,9 +129,9 @@ def train_one_epoch_attr(
         optimizer.zero_grad()
         attr_out = model(img_a, img_b, img_c)[-1]
         loss = masked_attribute_loss(attr_out, targets, present, attr_criterion)
-        if proximal_mu > 0 and global_params is not None:
-            loss = loss + (proximal_mu / 2.0) * _proximal_term(model, global_params)
         loss.backward()
+        if proximal_mu > 0 and global_params is not None:
+            _add_proximal_grad(model, global_params, proximal_mu)
         optimizer.step()
 
         running += loss.item()
