@@ -10,7 +10,13 @@ venv/
 .coverage
 htmlcov/
 result/
+results/
 runs/
+scripts/job_list.txt
+scripts/array_params.txt
+scripts/logs/
+scripts/conf/*.env
+*.sif
 *.tar
 *.pth
 .DS_Store

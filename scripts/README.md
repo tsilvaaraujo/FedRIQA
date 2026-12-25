@@ -1,0 +1,78 @@
+# Cluster scripts
+
+Submit the FedRIQA experiment sweep to a cluster, with one backend for SLURM
+(Frontier) and one for OAR (Grid5000). Each run is a single node: a self-contained
+`riqa.simulate` (federated) or `riqa.train` (central ceiling) inside `riqa.sif`, so
+there is no server/client orchestration. The sweep is embarrassingly parallel and
+goes out as one job array.
+
+## Layout
+
+```
+conf/cluster.conf        scheduler, partition, account, qos, paths, GPU flag, data binds
+conf/experiments.conf    the matrix: tasks, algos, datasets, seeds, clients, rounds
+conf/*.env.example       ready-made profiles to copy, edit and source
+lib/backend_slurm.sh     sbatch submit (single + array)
+lib/backend_oar.sh       oarsub submit (single + array via --array-param-file)
+lib/common.sh            container detection, run-range math
+generate_job_list.sh     expands experiments.conf into job_list.txt
+run_one.sh               runs one line of the matrix in the container
+array_task.sh            array entry: maps the task index to a job_list line
+submit.sh                builds the list and submits the sweep
+```
+
+## Prerequisites
+
+Build the image once on a login node (internet + `--fakeroot`):
+
+```bash
+bash singularity/build_images.sh --backend rocm   # Frontier; cuda or cpu elsewhere
+```
+
+Stage the dataset where the compute nodes can read it, and point `DATA_BINDS` plus
+`CONTAINER_ENV` at it (host path on the left of the bind, in-container path in the
+env). The container reads `EYEQ_*` / `ATTR_*` from `CONTAINER_ENV`.
+
+## Run
+
+Frontier (SLURM):
+
+```bash
+cp scripts/conf/frontier.env.example scripts/conf/frontier.env   # edit <project>
+source scripts/conf/frontier.env
+bash scripts/submit.sh --account <alloc> --regen --dry-run        # inspect first
+bash scripts/submit.sh --account <alloc> --throttle 4             # 4 nodes at once
+```
+
+Grid5000 (OAR):
+
+```bash
+cp scripts/conf/g5k.env.example scripts/conf/g5k.env             # edit <cluster>
+source scripts/conf/g5k.env
+bash scripts/submit.sh --regen --dry-run
+bash scripts/submit.sh
+```
+
+`--dry-run` prints the selected runs and the plan without submitting. `--from` /
+`--limit` pick a sub-range (resume), `--no-array` sends one independent job per run,
+and `--when day|night` sets the OAR constraint. Every simulation writes a run record
+under `RESULTS_DIR`, pinning the metrics to the seed, backend and config.
+
+## Matrix
+
+Edit `conf/experiments.conf` (every value is also overridable from the environment):
+
+- `TASKS` `simulate` and/or `central`
+- `ALGOS` any of `fedavg fedprox fedavgm fedadam fedyogi fedadagrad fednova scaffold`
+- `DATASETS`, `SEEDS`, `CLIENTS`, `ROUNDS`
+
+`fedprox` gets `PROXIMAL_MU`; the adaptive server optimisers get `ADAPTIVE_SERVER_LR`
+(smaller than the default of 1). Regenerate with `generate_job_list.sh` or
+`submit.sh --regen`.
+
+## Notes
+
+- SLURM caps concurrency with `--throttle` (the array `%N`). OAR arrays run as
+  resources free up, so bound them by how many nodes the reservation holds.
+- A simulation uses one GPU (it is single process). With several GPUs per node, run
+  more array tasks than nodes to fill them, or bind one GPU per task.
