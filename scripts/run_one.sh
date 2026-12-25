@@ -28,14 +28,27 @@ gpu=()
 pretrained=()
 [[ "${PRETRAINED}" == "1" ]] || pretrained=(--no-pretrained)
 
-if [[ "${task}" == "simulate" ]]; then
+algo_extra() {
+    case "${algo}" in
+        fedprox) echo "--proximal-mu ${PROXIMAL_MU}" ;;
+        fedadam|fedyogi|fedadagrad) echo "--server-lr ${ADAPTIVE_SERVER_LR}" ;;
+    esac
+}
+
+if [[ "${task}" == "federation" ]]; then
+    tag="fed_${algo}_r${rounds}_s${seed}"
+    record="${RESULTS_DIR}/${tag}.json"
+    extra=($(algo_extra))
+    cmd=("${CONTAINER_CMD}" run \
+        ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
+        -m riqa.simulate --federation "${FEDERATION_FILE}" --algo "${algo}" --rounds "${rounds}" \
+        --seed "${seed}" --local-epochs "${LOCAL_EPOCHS}" \
+        --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
+        ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
+elif [[ "${task}" == "simulate" ]]; then
     tag="${dataset}_${algo}_c${clients}_r${rounds}_s${seed}"
     record="${RESULTS_DIR}/${tag}.json"
-    extra=()
-    case "${algo}" in
-        fedprox) extra+=(--proximal-mu "${PROXIMAL_MU}") ;;
-        fedadam|fedyogi|fedadagrad) extra+=(--server-lr "${ADAPTIVE_SERVER_LR}") ;;
-    esac
+    extra=($(algo_extra))
     cmd=("${CONTAINER_CMD}" run \
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
         -m riqa.simulate --algo "${algo}" --clients "${clients}" --rounds "${rounds}" \

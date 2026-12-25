@@ -9,6 +9,17 @@ JOB_FILE="${SCRIPTS_DIR}/job_list.txt"
 
 for task in ${TASKS}; do
     case "${task}" in
+        federation)
+            for algo in ${ALGOS}; do
+                for rounds in ${ROUNDS}; do
+                    for seed in ${SEEDS}; do
+                        printf '%s|%s|%s|%s|%s|%s\n' \
+                            "federation" "-" "${algo}" "-" "${rounds}" "${seed}" \
+                            >> "${JOB_FILE}"
+                    done
+                done
+            done
+            ;;
         simulate)
             for dataset in ${DATASETS}; do
                 for algo in ${ALGOS}; do
@@ -34,7 +45,7 @@ for task in ${TASKS}; do
             done
             ;;
         *)
-            echo "ERROR: unknown task '${task}' (use simulate or central)." >&2
+            echo "ERROR: unknown task '${task}' (use federation, simulate or central)." >&2
             exit 1
             ;;
     esac

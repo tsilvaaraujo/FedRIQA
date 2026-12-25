@@ -45,7 +45,7 @@ def deepdrid_dir(tmp_path):
 
 def _federation(eyeq_dir, deepdrid_dir):
     base = RiqaConfig(pretrained=False, batch_size=2, crop_size=CROP, num_workers=0,
-                      local_epochs=1, seed=0)
+                      local_epochs=1, seed=0, lr=1e-3, momentum=0.0, nesterov=False)
     eyeq = replace(base, dataset="EyeQ",
                    train_csv=eyeq_dir["train_csv"], train_images_dir=eyeq_dir["train_images_dir"],
                    test_csv=eyeq_dir["test_csv"], test_images_dir=eyeq_dir["test_images_dir"])
