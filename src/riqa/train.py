@@ -1,4 +1,3 @@
-# encoding: utf-8
 """Standalone (non-federated) MCF-Net training on the official EyeQ splits.
 
 This is the centralised path: it reuses Eduardo's tuned recipe (SGD-nesterov,

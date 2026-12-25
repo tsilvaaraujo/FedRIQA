@@ -1,12 +1,8 @@
-# encoding: utf-8
 """MCF-Net: three DenseNet-121 branches over RGB/HSV/LAB, fused to 5 outputs.
 
-Vendored from ``EyeQ/MCF_Net/networks/densenet_mcf.py`` (the reproduced
-MCF-Net). The only change versus the EyeQ original is the backbone
-constructor: the EyeQ code calls ``torchvision.models.densenet121(pretrained=...)``
-(removed in recent torchvision), while modern torchvision expects the
-``weights=`` API. ``_densenet121`` bridges both so the same code runs standalone
-and inside the enerfl-benchmarking container.
+Vendored from ``EyeQ/MCF_Net/networks/densenet_mcf.py``; the only change is
+``_densenet121``, which bridges the legacy ``pretrained=`` and modern
+``weights=`` torchvision APIs so the same code runs on either version.
 """
 import torch
 import torch.nn as nn
@@ -29,7 +25,7 @@ class DenseNet121_v0(nn.Module):
     """Standard DenseNet-121 with a sigmoid classifier head over ``n_class``."""
 
     def __init__(self, n_class, pretrained=True):
-        super(DenseNet121_v0, self).__init__()
+        super().__init__()
         self.densenet121 = _densenet121(pretrained)
         num_ftrs = self.densenet121.classifier.in_features
         self.densenet121.classifier = nn.Sequential(
@@ -52,7 +48,7 @@ class dense121_mcs(nn.Module):
     """
 
     def __init__(self, n_class, pretrained=True):
-        super(dense121_mcs, self).__init__()
+        super().__init__()
 
         self.densenet121 = _densenet121(pretrained)
         num_ftrs = self.densenet121.classifier.in_features

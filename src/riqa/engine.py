@@ -1,10 +1,8 @@
-"""Framework-agnostic train/eval loops for MCF-Net (pure PyTorch).
+"""Framework-agnostic train/eval loops for MCF-Net.
 
-These functions know nothing about Flower or DDP, so they are shared by the
-standalone trainer (``riqa.train``) and the federated adapters
-(``riqa.federated``). ``train_one_epoch`` optionally adds a FedProx proximal
-term, which is a no-op when ``proximal_mu == 0`` (i.e. plain FedAvg / centralised
-training).
+Shared by the standalone trainer (``riqa.train``) and the federated adapters
+(``riqa.federated``); they know nothing about Flower or DDP. ``train_one_epoch``
+adds a FedProx proximal term when ``proximal_mu > 0`` (a no-op otherwise).
 """
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -14,11 +12,6 @@ from sklearn.metrics import f1_score
 
 from . import taxonomy as tax
 from .loss import masked_attribute_loss, mcf_loss
-
-
-def _unpack(batch):
-    img_a, img_b, img_c, labels = batch
-    return img_a, img_b, img_c, labels
 
 
 def _proximal_term(model, global_params: Sequence[torch.Tensor]) -> torch.Tensor:
@@ -38,16 +31,15 @@ def train_one_epoch(
     proximal_mu: float = 0.0,
     global_params: Optional[Sequence[torch.Tensor]] = None,
 ) -> float:
-    """One local epoch. Returns the mean per-batch loss.
+    """One local epoch; returns the mean per-batch loss.
 
-    When ``proximal_mu > 0`` a FedProx term ``(mu/2) * ||w - w_global||^2`` is
-    added, pulling the local weights toward the round's global weights.
+    ``outputs[:len(loss_w)]`` are the general heads of both dense121_mcs (5-tuple)
+    and dense121_mcs_attr (6-tuple), so either model trains its general path here.
     """
     model.train()
     running = 0.0
     n_batches = 0
-    for batch in loader:
-        img_a, img_b, img_c, labels = _unpack(batch)
+    for img_a, img_b, img_c, labels in loader:
         img_a = img_a.to(device, non_blocking=True)
         img_b = img_b.to(device, non_blocking=True)
         img_c = img_c.to(device, non_blocking=True)
@@ -55,9 +47,6 @@ def train_one_epoch(
 
         optimizer.zero_grad()
         outputs = model(img_a, img_b, img_c)
-        # outputs[:5] are the general heads for both dense121_mcs (5-tuple) and
-        # dense121_mcs_attr (6-tuple, attribute dict last), so this trains the
-        # general head of either model.
         loss = mcf_loss(outputs[: len(loss_w)], labels, loss_w, criterion)
         if proximal_mu > 0 and global_params is not None:
             loss = loss + (proximal_mu / 2.0) * _proximal_term(model, global_params)
@@ -71,45 +60,19 @@ def train_one_epoch(
 
 
 @torch.no_grad()
-def collect_predictions(model, loader, device) -> Tuple[np.ndarray, np.ndarray]:
-    """Run the fused head (``combine3``) over ``loader``.
-
-    Returns ``(pred_probs, gt_argmax)`` as numpy arrays, ready for
-    ``metric.compute_metric``.
-    """
-    model.eval()
-    preds: List[torch.Tensor] = []
-    gts: List[torch.Tensor] = []
-    for batch in loader:
-        img_a, img_b, img_c, labels = _unpack(batch)
-        img_a = img_a.to(device, non_blocking=True)
-        img_b = img_b.to(device, non_blocking=True)
-        img_c = img_c.to(device, non_blocking=True)
-        fused = model(img_a, img_b, img_c)[4]  # combine3 for both model variants
-        preds.append(fused.cpu())
-        gts.append(labels.cpu())
-
-    pred_np = torch.cat(preds, dim=0).numpy() if preds else np.zeros((0, 3))
-    gt_onehot = torch.cat(gts, dim=0).numpy() if gts else np.zeros((0, 3))
-    gt_argmax = np.argmax(gt_onehot, axis=1) if len(gt_onehot) else np.zeros((0,), dtype=int)
-    return pred_np, gt_argmax
-
-
-@torch.no_grad()
 def evaluate(model, loader, criterion, loss_w, device) -> Tuple[float, np.ndarray, np.ndarray]:
-    """Mean fused-head loss + (pred_probs, gt_argmax) over ``loader``."""
+    """Mean fused-head loss and (pred_probs, gt_argmax) over ``loader``."""
     model.eval()
     running = 0.0
     n_batches = 0
     preds: List[torch.Tensor] = []
     gts: List[torch.Tensor] = []
-    for batch in loader:
-        img_a, img_b, img_c, labels = _unpack(batch)
+    for img_a, img_b, img_c, labels in loader:
         img_a = img_a.to(device, non_blocking=True)
         img_b = img_b.to(device, non_blocking=True)
         img_c = img_c.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
-        fused = model(img_a, img_b, img_c)[4]  # combine3 for both model variants
+        fused = model(img_a, img_b, img_c)[4]
         running += criterion(fused, labels).item()
         n_batches += 1
         preds.append(fused.cpu())
@@ -122,9 +85,6 @@ def evaluate(model, loader, criterion, loss_w, device) -> Tuple[float, np.ndarra
     return loss, pred_np, gt_argmax
 
 
-# --------------------------------------------------------------------------- #
-# attribute heads (dense121_mcs_attr on AttributeDataset dict batches)
-# --------------------------------------------------------------------------- #
 def _attr_views(batch, device):
     return (
         batch["rgb"].to(device, non_blocking=True),
@@ -134,7 +94,6 @@ def _attr_views(batch, device):
 
 
 def _attr_targets(batch, present: Sequence[str], device):
-    """Column-sliced targets {name: (B,)} from the canonical ``attr`` tensor."""
     attr = batch["attr"].to(device, non_blocking=True)
     return {name: attr[:, tax.attribute_index(name)] for name in present}
 
@@ -149,11 +108,10 @@ def train_one_epoch_attr(
     global_params: Optional[Sequence[torch.Tensor]] = None,
     attr_criterion=None,
 ) -> float:
-    """One local epoch over the attribute heads only (masked to ``present``).
+    """One local epoch over the attribute heads in ``present`` (masked loss).
 
-    For an attribute-only client the general head gets no signal; its weights are
-    reconciled on the server by masked aggregation. The optional FedProx term is
-    the same as :func:`train_one_epoch`.
+    An attribute-only client gives the general head no signal; the server
+    reconciles those weights by masked aggregation.
     """
     model.train()
     running = 0.0

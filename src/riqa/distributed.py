@@ -1,17 +1,9 @@
 """Multi-GPU (DDP) helpers shared by the standalone trainer and the FL client.
 
-Two launch paths use these:
-
-- **Standalone** (`riqa.train`): launched with ``torchrun --nproc_per_node=N``,
-  so the process group comes from the environment that torchrun sets.
-- **Federated** (`riqa.federated`): a single client process spawns ``N`` workers
-  with :func:`ddp_spawn` to use every GPU on the node for one local round.
-
-The backend is chosen automatically (``nccl`` on GPU, ``gloo`` on CPU), so the
-distributed code path is exercisable on CPU in tests without any GPU.
-
-Everything degrades to a no-op when the world size is 1: the single-GPU / CPU
-path stays byte-for-byte what it was before DDP was added.
+``riqa.train`` joins the process group torchrun sets up (:func:`init_from_env`);
+``riqa.federated`` spawns workers itself (:func:`ddp_spawn`). The backend is
+picked automatically (``nccl`` on GPU, ``gloo`` on CPU) so the path is testable
+on CPU, and everything degrades to a no-op when the world size is 1.
 """
 from __future__ import annotations
 
@@ -32,11 +24,10 @@ def visible_gpus() -> int:
 
 
 def effective_world_size(num_gpus: Optional[int]) -> int:
-    """How many processes to run given a requested ``num_gpus``.
+    """Processes to run for a requested ``num_gpus`` (0 or None = all visible).
 
-    ``num_gpus`` of 0 (or None) means "all visible GPUs". The result is capped by
-    the number of visible GPUs and is never more than that; it is 1 when there is
-    at most one GPU, so DDP is only used when it can actually help.
+    Capped by the visible GPU count, and 1 when at most one GPU is present, so DDP
+    is used only when it can help.
     """
     gpus = visible_gpus()
     if gpus <= 1:
@@ -85,10 +76,9 @@ def reduce_mean(value: float, device) -> float:
 
 
 def init_from_env() -> int:
-    """Join the process group torchrun set up. Returns the world size.
+    """Join the process group torchrun set up; returns the world size.
 
-    A no-op returning 1 when not launched under torchrun (``WORLD_SIZE`` unset or
-    1), so the standalone path is unchanged for single-GPU / CPU runs.
+    A no-op returning 1 when not launched under torchrun (``WORLD_SIZE`` unset/1).
     """
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
     if world_size > 1 and not dist.is_initialized():

@@ -1,24 +1,15 @@
-# encoding: utf-8
 """Dataset access for RIQA.
 
-Design decisions (see project plan):
+``load_split`` reads one official EyeQ label CSV against one image directory,
+with no train/test merge or re-stratification (that would alter the class
+distribution and break comparability with the EyeQ/MCF-Net literature);
+``iid_partition`` shards it disjointly and deterministically per client. The
+RGB/HSV/LAB views follow ``EyeQ/MCF_Net/dataloader/EyeQ_loader.py``.
 
-- **Official splits only.** ``load_split`` reads exactly one EyeQ label CSV
-  (e.g. ``Label_EyeQ_train.filtered.csv``) against one image directory. It does
-  NOT merge train+test nor re-stratify — the patient-stratified re-division used
-  elsewhere changes the original class distribution and breaks comparability
-  with the EyeQ/MCF-Net literature.
-- **Federated partitioning is IID and non-destructive.** ``iid_partition``
-  returns a disjoint, deterministic set of row indices per client; the official
-  distribution is preserved in aggregate.
-
-The three colour-space views (RGB/HSV/LAB) are produced exactly as in
-``EyeQ/MCF_Net/dataloader/EyeQ_loader.py``.
-
-EyeQ feeds the general Good/Usable/Reject head (:class:`MCFDataset`). The other
-datasets annotate per-attribute quality instead (:class:`AttributeDataset`):
-their scores are harmonised to the canonical attributes and the ``1 = problem``
-convention through :mod:`riqa.taxonomy`.
+EyeQ feeds the general Good/Usable/Reject head (:class:`MCFDataset`); the other
+datasets annotate per-attribute quality (:class:`AttributeDataset`), harmonised
+to the canonical attributes and the ``1 = problem`` convention via
+:mod:`riqa.taxonomy`.
 """
 import os
 
@@ -93,8 +84,7 @@ class _ColourSpaceDataset(Dataset):
 
     def __getstate__(self):
         # the ImageCms transform is a C object that does not pickle; drop it and
-        # rebuild on unpickling, so the dataset survives being sent to DDP workers
-        # (torch.multiprocessing "spawn") and DataLoader workers.
+        # rebuild on unpickling so the dataset survives being sent to worker procs.
         state = self.__dict__.copy()
         state["rgb2lab_transform"] = None
         return state
