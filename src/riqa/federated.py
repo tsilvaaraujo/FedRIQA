@@ -1,14 +1,10 @@
-"""Adapters that couple RIQA to the enerfl-benchmarking Flower app.
+"""Adapters coupling RIQA to the enerfl-benchmarking Flower app.
 
-These functions deliberately do **not** import Flower, so ``riqa`` stays usable
-without it (standalone training, tests). The benchmark's ``client.py`` /
-``server.py`` call them from a thin ``is_riqa_run()`` branch, passing the
-partition id, the per-round config, and the FedProx ``proximal_mu`` the
-strategy injects.
-
-Parameter (de)serialisation uses the same state_dict<->numpy convention as the
-benchmark's ``task.get_model_params`` / ``set_model_params`` so FedAvg/FedProx
-aggregation sees MCF-Net tensors in a stable order.
+These never import Flower, so ``riqa`` stays usable standalone and in tests; the
+benchmark calls them from a thin ``is_riqa_run()`` branch. Params (de)serialise
+with the same state_dict<->numpy convention as the benchmark's
+``task.get_model_params`` / ``set_model_params``, so FedAvg/FedProx sees MCF-Net
+tensors in a stable order.
 """
 from typing import Dict, List, Optional
 
@@ -28,9 +24,6 @@ from .model import dense121_mcs, dense121_mcs_attr
 from .taxonomy import ATTRIBUTES, attributes_for
 
 
-# --------------------------------------------------------------------------- #
-# model + params
-# --------------------------------------------------------------------------- #
 def build_model(cfg: RiqaConfig) -> nn.Module:
     return dense121_mcs(n_class=cfg.n_classes, pretrained=cfg.pretrained)
 
@@ -46,9 +39,6 @@ def set_params(model: nn.Module, params: List[np.ndarray]) -> None:
     model.load_state_dict(state_dict)
 
 
-# --------------------------------------------------------------------------- #
-# data
-# --------------------------------------------------------------------------- #
 def _class_weights(dataset, indices, n_class: int, device) -> Optional[torch.Tensor]:
     labels = np.array([int(np.argmax(np.asarray(dataset.labels[i]))) for i in indices])
     counts = np.bincount(labels, minlength=n_class).astype("float32")
@@ -57,10 +47,10 @@ def _class_weights(dataset, indices, n_class: int, device) -> Optional[torch.Ten
 
 
 def build_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConfig):
-    """Return (trainloader, testloader) for one client, using official splits.
+    """Return (trainloader, testloader) for one client from the official splits.
 
-    Train = IID shard of the official train CSV (with augmentation); test = IID
-    shard of the official test CSV (deterministic transforms). No re-division.
+    IID shards of the official train/test CSVs (augmented / deterministic). No
+    re-division.
     """
     if not cfg.train_csv or not cfg.train_images_dir:
         raise ValueError("train_csv / train_images_dir unset (see EYEQ_* env or RiqaConfig)")
@@ -102,9 +92,6 @@ def build_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConfig):
     return trainloader, testloader
 
 
-# --------------------------------------------------------------------------- #
-# local train / evaluate (one FL round on one client)
-# --------------------------------------------------------------------------- #
 def make_optimizer(model: nn.Module, cfg: RiqaConfig):
     return torch.optim.SGD(
         model.parameters(),
@@ -124,12 +111,11 @@ def _make_criterion(subset, cfg: RiqaConfig, device):
 
 
 def local_train(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float = 0.0) -> Dict:
-    """Run ``cfg.local_epochs`` of local training. Returns metrics dict.
+    """Run ``cfg.local_epochs`` of local training; returns a metrics dict.
 
-    With ``cfg.num_gpus > 1`` (or 0 = all) and several GPUs visible, the round is
-    run with DDP across those GPUs via :func:`_local_train_ddp`; the trained
-    weights are loaded back into ``model`` so the caller serialises them as usual.
-    Otherwise this is the single-device path, unchanged.
+    With several GPUs visible and ``cfg.num_gpus != 1`` the round runs under DDP
+    (:func:`_local_train_ddp`) and the trained weights are loaded back into
+    ``model``; otherwise it is the single-device path.
     """
     world_size = D.effective_world_size(cfg.num_gpus)
     if world_size > 1:
@@ -153,9 +139,9 @@ def local_train(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float 
 def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proximal_mu: float):
     """One DDP rank of a local FL round (spawned by :func:`_local_train_ddp`).
 
-    Builds MCF-Net (weights come from ``global_state``, not pretrained), shards
-    the client's ``subset`` with a ``DistributedSampler``, trains the local
-    epochs, and returns the trained CPU state_dict + reduced loss on rank 0.
+    Builds MCF-Net from ``global_state``, shards ``subset`` with a
+    ``DistributedSampler``, trains the local epochs, and returns the trained CPU
+    state_dict plus reduced loss on rank 0.
     """
     device = D.local_device()
     model = dense121_mcs(n_class=cfg.n_classes, pretrained=False).to(device)
@@ -218,15 +204,12 @@ def local_evaluate(model, testloader, cfg: RiqaConfig, device) -> Dict:
     return out
 
 
-# --------------------------------------------------------------------------- #
-# attribute client (DeepDRiD / MSHF): shared attribute model + masked heads
-# --------------------------------------------------------------------------- #
 def build_model_attr(cfg: RiqaConfig) -> nn.Module:
     """The shared federated model: MCF-Net with all canonical attribute heads.
 
-    Every client (EyeQ and the attribute datasets) trains this one architecture,
-    so FedAvg sees a stable parameter vector; each client updates only the heads
-    it has labels for, and masked aggregation reconciles the rest on the server.
+    Every client trains this one architecture (so FedAvg sees a stable parameter
+    vector) but updates only the heads it has labels for; masked aggregation
+    reconciles the rest on the server.
     """
     return dense121_mcs_attr(n_class=cfg.n_classes, attributes=ATTRIBUTES, pretrained=cfg.pretrained)
 
