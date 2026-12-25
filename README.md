@@ -75,7 +75,14 @@ canonical attribute order, the problem flags (`1 = problem`) and a presence mask
 so one training loop serves every client and the loss masks to its attributes.
 Raw scores are harmonised through `taxonomy.to_problem`: DeepDRiD's ordinal
 scores are cut at the gradability rung, and MSHF (shipped `1 = good`) is inverted.
-The masked aggregation strategy comes next.
+
+Every client trains one shared model, `dense121_mcs_attr` (all attribute heads
+plus the general head). EyeQ trains the general head (`train_one_epoch`); an
+attribute client trains only the heads it annotates (`train_one_epoch_attr` with
+`masked_attribute_loss`), so the other heads get no gradient and are reconciled
+by masked aggregation on the server, which comes next. `federated.py` exposes
+`build_model_attr`, `build_attr_dataloaders`, `local_train_attr` and
+`local_evaluate_attr` (per-attribute accuracy / F1) for the benchmark glue.
 
 ## Preprocessing (raw fundus images → processed images)
 

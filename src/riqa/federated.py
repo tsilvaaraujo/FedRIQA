@@ -21,10 +21,11 @@ from torch.utils.data import DataLoader, DistributedSampler, Subset
 from . import distributed as D
 from . import transforms as T
 from .config import RiqaConfig
-from .data import iid_partition, load_split
-from .engine import evaluate, train_one_epoch
+from .data import iid_partition, load_deepdrid, load_mshf, load_split
+from .engine import evaluate, evaluate_attr, train_one_epoch, train_one_epoch_attr
 from .metric import compute_metric
-from .model import dense121_mcs
+from .model import dense121_mcs, dense121_mcs_attr
+from .taxonomy import ATTRIBUTES, attributes_for
 
 
 # --------------------------------------------------------------------------- #
@@ -214,4 +215,77 @@ def local_evaluate(model, testloader, cfg: RiqaConfig, device) -> Dict:
             report = compute_metric(gt, pred_probs, target_names=cfg.label_idx)
             out["kappa"] = float(report["Kappa"])
             out["usable_f1"] = float(report["F1"][1].item())  # index 1 == Usable
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# attribute client (DeepDRiD / MSHF): shared attribute model + masked heads
+# --------------------------------------------------------------------------- #
+def build_model_attr(cfg: RiqaConfig) -> nn.Module:
+    """The shared federated model: MCF-Net with all canonical attribute heads.
+
+    Every client (EyeQ and the attribute datasets) trains this one architecture,
+    so FedAvg sees a stable parameter vector; each client updates only the heads
+    it has labels for, and masked aggregation reconciles the rest on the server.
+    """
+    return dense121_mcs_attr(n_class=cfg.n_classes, attributes=ATTRIBUTES, pretrained=cfg.pretrained)
+
+
+def _load_attr_dataset(labels_path: str, images_dir: str, cfg: RiqaConfig, train: bool):
+    transform1 = T.train_transform1(cfg.crop_size) if train else T.eval_transform1(cfg.crop_size)
+    transform2 = T.tensor_transform2()
+    if cfg.dataset == "DeepDRiD":
+        return load_deepdrid(labels_path, images_dir, transform1=transform1, transform2=transform2)
+    if cfg.dataset == "MSHF":
+        return load_mshf(labels_path, images_dir, transform1=transform1, transform2=transform2)
+    raise ValueError(f"no attribute loader for dataset {cfg.dataset!r}")
+
+
+def build_attr_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConfig):
+    """Return (trainloader, testloader) for one attribute client, IID-partitioned."""
+    if not cfg.attr_train_labels or not cfg.attr_train_images_dir:
+        raise ValueError("attr_train_labels / attr_train_images_dir unset (see ATTR_* env)")
+
+    train_full = _load_attr_dataset(cfg.attr_train_labels, cfg.attr_train_images_dir, cfg, train=True)
+    train_idx = iid_partition(len(train_full), num_partitions, partition_id, seed=cfg.seed)
+    trainloader = DataLoader(
+        Subset(train_full, train_idx),
+        batch_size=cfg.batch_size, shuffle=True,
+        num_workers=cfg.num_workers, pin_memory=True,
+    )
+
+    testloader = None
+    if cfg.attr_test_labels and cfg.attr_test_images_dir:
+        test_full = _load_attr_dataset(cfg.attr_test_labels, cfg.attr_test_images_dir, cfg, train=False)
+        test_idx = iid_partition(len(test_full), num_partitions, partition_id, seed=cfg.seed)
+        testloader = DataLoader(
+            Subset(test_full, test_idx),
+            batch_size=cfg.batch_size, shuffle=False,
+            num_workers=cfg.num_workers, pin_memory=True,
+        )
+
+    return trainloader, testloader
+
+
+def local_train_attr(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float = 0.0) -> Dict:
+    """Run ``cfg.local_epochs`` of attribute-head training for this client's dataset."""
+    model.to(device)
+    present = attributes_for(cfg.dataset)
+    optimizer = make_optimizer(model, cfg)
+    global_params = [p.detach().clone() for p in model.parameters()] if proximal_mu > 0 else None
+
+    last_loss = 0.0
+    for _ in range(max(cfg.local_epochs, 1)):
+        last_loss = train_one_epoch_attr(
+            model, trainloader, optimizer, device, present,
+            proximal_mu=proximal_mu, global_params=global_params,
+        )
+    return {"train_loss": last_loss, "num-examples": len(trainloader.dataset)}
+
+
+def local_evaluate_attr(model, testloader, cfg: RiqaConfig, device) -> Dict:
+    """Per-attribute accuracy / F1 for this client's annotated attributes."""
+    model.to(device)
+    out = evaluate_attr(model, testloader, device, attributes_for(cfg.dataset))
+    out["num-examples"] = len(testloader.dataset)
     return out
