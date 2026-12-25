@@ -19,3 +19,12 @@ def test_simulate_is_deterministic(cfg):
     m2 = simulate.run(cfg, num_clients=2, rounds=1)
     assert m1["accuracy"] == m2["accuracy"]
     assert m1["train_loss"] == m2["train_loss"]
+
+
+def test_simulate_runs_with_server_optimizer(cfg):
+    # FedAvgM exercises the ServerOptimizer + aggregate_delta path and is stable at
+    # the default server lr (adaptive methods need a smaller lr, tuned per run).
+    aggregator = simulate.make_aggregator("fedavgm", cfg)
+    metrics = simulate.run(cfg, num_clients=2, rounds=1, aggregator=aggregator)
+    assert metrics["round"] == 1
+    assert "accuracy" in metrics

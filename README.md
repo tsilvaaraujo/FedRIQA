@@ -4,8 +4,9 @@ Reproduction of the **MCF-Net** fundus quality model (three DenseNet-121 branche
 over RGB/HSV/LAB, fused to a Good/Usable/Reject decision) packaged for two uses:
 
 1. **Centralised training** (`riqa.train`) — also the *central ceiling* baseline.
-2. **Federated training** (`riqa.simulate`) — FedAvg / FedProx over IID clients in
-   a single process, reproducible from this repository alone (no Flower needed).
+2. **Federated training** (`riqa.simulate`) — FedAvg, FedProx, FedAvgM, the
+   adaptive FedAdam / FedYogi / FedAdagrad and FedNova over IID clients in a single
+   process, reproducible from this repository alone (no Flower needed).
 
 The same federated adapters also attach as a git **submodule** to
 [`enerfl-benchmarking`](../enerfl-benchmarking), which adds EnerFL energy
@@ -125,10 +126,11 @@ python -m riqa.train \
 
 ## Federated training (self-contained)
 
-`riqa.simulate` runs FedAvg / FedProx in a single process, so the federated
+`riqa.simulate` runs federated training in a single process, so the federated
 results are reproducible from this repository alone, without Flower or the
 benchmark. It shards one dataset IID across virtual clients, trains each with the
-same adapters the benchmark uses, and aggregates with masked `aggregate.fedavg`.
+same adapters the benchmark uses, and aggregates with the masked rules in
+`aggregate.py`.
 
 ```bash
 python -m riqa.simulate --rounds 20 --clients 4 --algo fedprox --proximal-mu 0.1 \
@@ -142,6 +144,25 @@ Python / NumPy / PyTorch and turns on deterministic algorithms, and the
 DataLoaders seed their worker processes, so the same seed reproduces the same
 weights (a test asserts it). `--record` writes a JSON pinning the metrics to the
 seed, config and package version.
+
+### Aggregation methods (`--algo`)
+
+All are *masked*: a parameter is combined only over the clients that trained it,
+so the general head and each attribute head aggregate over just their annotators.
+
+| `--algo` | What it changes | Notes |
+|---|---|---|
+| `fedavg` | — | weighted mean (`n_k`), the baseline |
+| `fedprox` | local objective | adds the proximal term `--proximal-mu` (heterogeneity) |
+| `fedavgm` | server update | momentum on the aggregated pseudo-gradient |
+| `fedadam`, `fedyogi`, `fedadagrad` | server update | adaptive server optimisers (Reddi et al., 2021) |
+| `fednova` | aggregation | normalises each client by its local step count (Wang et al., 2020) |
+
+The server optimisers share one weighted pseudo-gradient (`aggregate_delta`) and a
+`ServerOptimizer` update rule, tuned with `--server-lr` / `--server-momentum` /
+`--server-beta1` / `--server-beta2` / `--server-tau` (adaptive methods usually
+want a smaller `--server-lr` than the default of 1). The weight is sample
+proportional today; a domain-balanced policy is the planned ablation.
 
 ## Federated use (enerfl-benchmarking)
 

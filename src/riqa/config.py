@@ -44,6 +44,13 @@ class RiqaConfig:
     # --- federated: local work per round ---
     local_epochs: int = 1
 
+    # --- federated aggregation (server-side: FedOpt / FedNova) ---
+    server_lr: float = 1.0          # 1 for avg / momentum; smaller for adaptive
+    server_momentum: float = 0.9
+    server_beta1: float = 0.9
+    server_beta2: float = 0.99
+    server_tau: float = 1e-3
+
     # --- attribute client (DeepDRiD / MSHF ...); EyeQ keeps the general head ---
     dataset: str = "EyeQ"
     attr_weight: float = 1.0

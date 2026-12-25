@@ -21,7 +21,7 @@ from torch.utils.data import DataLoader, Subset
 
 from . import federated as fed
 from . import transforms as T
-from .aggregate import fedavg, trained_param_mask
+from .aggregate import ServerOptimizer, aggregate_delta, fedavg, fednova, trained_param_mask
 from .config import RiqaConfig
 from .data import iid_partition, load_split
 from .repro import seed_everything, seed_worker, seeded_generator, write_run_record
@@ -68,9 +68,32 @@ def _snapshot(model) -> "OrderedDict[str, torch.Tensor]":
     return OrderedDict((k, v.detach().cpu().clone()) for k, v in model.state_dict().items())
 
 
-def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0):
+_SERVER_METHODS = {"fedavgm": "momentum", "fedadam": "adam", "fedyogi": "yogi", "fedadagrad": "adagrad"}
+
+
+def make_aggregator(algo: str, cfg: RiqaConfig):
+    """Map an ``--algo`` name to an aggregation callable ``(updates, base) -> params``.
+
+    ``fedavg`` / ``fedprox`` share the masked weighted average (they differ only in
+    local training); ``fednova`` normalises by local steps; the rest wrap a stateful
+    :class:`ServerOptimizer` over the masked pseudo-gradient.
+    """
+    if algo in ("fedavg", "fedprox"):
+        return lambda updates, base: fedavg(updates, base)
+    if algo == "fednova":
+        return lambda updates, base: fednova(updates, base)
+    opt = ServerOptimizer(
+        method=_SERVER_METHODS[algo], lr=cfg.server_lr, momentum=cfg.server_momentum,
+        beta1=cfg.server_beta1, beta2=cfg.server_beta2, tau=cfg.server_tau,
+    )
+    return lambda updates, base: opt.apply(base, aggregate_delta(updates, base))
+
+
+def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0, aggregator=None):
     """Run ``rounds`` of federated training; returns the final-round metrics."""
     seed_everything(cfg.seed)
+    if aggregator is None:
+        aggregator = lambda updates, base: fedavg(updates, base)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     attr = _is_attr(cfg)
@@ -100,11 +123,12 @@ def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0
             updates.append({
                 "params": _snapshot(local_model),
                 "num_examples": stats["num-examples"],
+                "num_steps": max(cfg.local_epochs, 1) * len(loader),
                 "mask": trained_param_mask(local_model),
                 "train_loss": stats.get("train_loss"),
             })
 
-        aggregated = fedavg(updates, base)
+        aggregated = aggregator(updates, base)
         global_model.load_state_dict(aggregated)
 
         metrics = {"round": rnd + 1, "train_loss": updates[-1].get("train_loss", None)}
@@ -130,8 +154,15 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description="Self-contained federated RIQA (FedAvg / FedProx)")
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--clients", type=int, default=4)
-    p.add_argument("--algo", choices=["fedavg", "fedprox"], default="fedavg")
+    p.add_argument("--algo", default="fedavg", choices=[
+        "fedavg", "fedprox", "fedavgm", "fedadam", "fedyogi", "fedadagrad", "fednova",
+    ])
     p.add_argument("--proximal-mu", type=float, default=0.1)
+    p.add_argument("--server-lr", type=float, default=1.0)
+    p.add_argument("--server-momentum", type=float, default=0.9)
+    p.add_argument("--server-beta1", type=float, default=0.9)
+    p.add_argument("--server-beta2", type=float, default=0.99)
+    p.add_argument("--server-tau", type=float, default=1e-3)
     p.add_argument("--dataset", default="EyeQ")
     p.add_argument("--local-epochs", type=int, default=1)
     p.add_argument("--batch-size", type=int, default=16)
@@ -151,11 +182,15 @@ def main(argv=None):
     cfg = RiqaConfig(
         dataset=args.dataset, pretrained=args.pretrained, lr=args.lr,
         batch_size=args.batch_size, local_epochs=args.local_epochs, seed=args.seed,
+        server_lr=args.server_lr, server_momentum=args.server_momentum,
+        server_beta1=args.server_beta1, server_beta2=args.server_beta2, server_tau=args.server_tau,
         train_csv=args.train_csv, test_csv=args.test_csv,
         train_images_dir=args.train_images_dir, test_images_dir=args.test_images_dir,
     )
     proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
-    metrics = run(cfg, num_clients=args.clients, rounds=args.rounds, proximal_mu=proximal_mu)
+    aggregator = make_aggregator(args.algo, cfg)
+    metrics = run(cfg, num_clients=args.clients, rounds=args.rounds,
+                  proximal_mu=proximal_mu, aggregator=aggregator)
     if args.record:
         write_run_record(args.record, cfg, metrics, extra={"algo": args.algo, "clients": args.clients})
     return metrics
