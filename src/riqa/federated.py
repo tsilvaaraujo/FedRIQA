@@ -135,6 +135,7 @@ def local_train(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float 
         last_loss = train_one_epoch(
             model, trainloader, optimizer, criterion, cfg.loss_w, device,
             proximal_mu=proximal_mu, global_params=global_params,
+            max_grad_norm=cfg.max_grad_norm,
         )
 
     return {"train_loss": last_loss, "num-examples": len(trainloader.dataset)}
@@ -172,6 +173,7 @@ def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proxima
         last_loss = train_one_epoch(
             ddp_model, loader, optimizer, criterion, cfg.loss_w, device,
             proximal_mu=proximal_mu, global_params=global_params,
+            max_grad_norm=cfg.max_grad_norm,
         )
     last_loss = D.reduce_mean(last_loss, device)
     if rank == 0:
@@ -269,6 +271,7 @@ def local_train_attr(model, trainloader, cfg: RiqaConfig, device, proximal_mu: f
         last_loss = train_one_epoch_attr(
             model, trainloader, optimizer, device, present,
             proximal_mu=proximal_mu, global_params=global_params,
+            max_grad_norm=cfg.max_grad_norm,
         )
     return {"train_loss": last_loss, "num-examples": len(trainloader.dataset)}
 

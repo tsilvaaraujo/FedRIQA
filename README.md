@@ -202,10 +202,14 @@ with its dataset and paths:
 ]
 ```
 
-Metrics come back keyed by dataset (`EyeQ/kappa`, `DeepDRiD/attr/macro_f1`, ...).
-`--clients` and `--dataset` are ignored in this mode. Every aggregator works here,
-SCAFFOLD included (each client corrects its gradients with the control variates and
-uses its own general or attribute loss).
+Metrics come back keyed by dataset (`EyeQ/kappa`, `DeepDRiD/attr/clarity/auroc`,
+`DeepDRiD/attr/macro_f1`, ...). Each attribute head reports AUROC (threshold-free,
+where the test set has both classes), balanced accuracy, F1 and accuracy, plus the
+macros over the client's annotated attributes. The run prints a per-dataset table of
+these; `riqa.explain.format_attribute_table` renders the same table from a run
+record. `--clients` and `--dataset` are ignored in this mode. Every aggregator works
+here, SCAFFOLD included (each client corrects its gradients with the control
+variates and uses its own general or attribute loss).
 
 ## Federated use (enerfl-benchmarking)
 
