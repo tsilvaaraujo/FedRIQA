@@ -43,7 +43,7 @@ if [[ "${task}" == "federation" ]]; then
     cmd=("${CONTAINER_CMD}" run \
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
         -m riqa.simulate --federation "${FEDERATION_FILE}" --algo "${algo}" --rounds "${rounds}" \
-        --seed "${seed}" --ablation "${ABLATION}" --local-epochs "${LOCAL_EPOCHS}" \
+        --seed "${seed}" --ablation "${ABLATION}" --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
         ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
@@ -53,7 +53,7 @@ elif [[ "${task}" == "simulate" ]]; then
     cmd=("${CONTAINER_CMD}" run \
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
         -m riqa.simulate --algo "${algo}" --clients "${clients}" --rounds "${rounds}" \
-        --seed "${seed}" --dataset "${dataset}" --local-epochs "${LOCAL_EPOCHS}" \
+        --seed "${seed}" --dataset "${dataset}" --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
         ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 else
