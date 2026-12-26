@@ -194,6 +194,45 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
     return out
 
 
+@torch.no_grad()
+def evaluate_fidelity(model, loader, device, attributes=None, reject_index: int = 2,
+                      good_index: int = 0, threshold: float = 0.5) -> Dict[str, float]:
+    """Consistency between the general head's decision and the attribute heads.
+
+    ``reject_coverage``: of the images the general head rejects, the fraction where at
+    least one attribute head flags a problem, so a reject comes with a reason.
+    ``good_silence``: of the images it calls Good, the fraction with no attribute
+    flagged. Needs the attribute model (dense121_mcs_attr) and a general-head loader.
+    """
+    model.eval()
+    if attributes is None:
+        attributes = list(model.attr_heads.keys())
+    n_reject = covered = n_good = silent = 0
+    for img_a, img_b, img_c, _ in loader:
+        img_a = img_a.to(device, non_blocking=True)
+        img_b = img_b.to(device, non_blocking=True)
+        img_c = img_c.to(device, non_blocking=True)
+        outputs = model(img_a, img_b, img_c)
+        decision = outputs[4].argmax(dim=1)
+        attr = outputs[-1]
+        flagged = torch.zeros_like(decision, dtype=torch.bool)
+        for a in attributes:
+            flagged |= attr[a].view(-1) >= threshold
+        reject = decision == reject_index
+        good = decision == good_index
+        n_reject += int(reject.sum())
+        covered += int((reject & flagged).sum())
+        n_good += int(good.sum())
+        silent += int((good & ~flagged).sum())
+
+    out: Dict[str, float] = {}
+    if n_reject:
+        out["fidelity/reject_coverage"] = covered / n_reject
+    if n_good:
+        out["fidelity/good_silence"] = silent / n_good
+    return out
+
+
 def general_batch_loss(loss_w: Sequence[float], criterion):
     """Closure ``(model, batch, device) -> loss`` for the general MCF heads."""
     def loss_fn(model, batch, device):

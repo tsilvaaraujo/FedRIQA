@@ -18,7 +18,7 @@ from . import distributed as D
 from . import transforms as T
 from .config import RiqaConfig
 from .data import iid_partition, load_deepdrid, load_mshf, load_split
-from .engine import evaluate, evaluate_attr, train_one_epoch, train_one_epoch_attr
+from .engine import evaluate, evaluate_attr, evaluate_fidelity, train_one_epoch, train_one_epoch_attr
 from .metric import compute_metric
 from .model import dense121_mcs, dense121_mcs_attr
 from .repro import seed_worker, seeded_generator
@@ -207,6 +207,8 @@ def local_evaluate(model, testloader, cfg: RiqaConfig, device) -> Dict:
             report = compute_metric(gt, pred_probs, target_names=cfg.label_idx)
             out["kappa"] = float(report["Kappa"])
             out["usable_f1"] = float(report["F1"][1].item())  # index 1 == Usable
+    if hasattr(model, "attr_heads"):
+        out.update(evaluate_fidelity(model, testloader, device))
     return out
 
 
