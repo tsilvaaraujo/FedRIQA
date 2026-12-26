@@ -48,8 +48,10 @@ bash scripts/submit.sh --account <alloc> --throttle 4             # 4 nodes at o
 
 `frontier.env` derives everything from two paths (`PROJECT_DIR`, `DATA_ROOT`), and
 `preprocess_datasets.sh` crops/resizes the raw datasets staged under `DATA_ROOT`
-(`eyeq/ deepdrid/ mshf/` layout) in-container and writes `conf/federation.json` for
-the ones it processed, so neither file is edited by hand.
+(their shipped `eyePACS/ DeepDRiD/ MSHF/` layout) in-container and writes
+`conf/federation.json` for the ones it processed, so neither file is edited by hand.
+EyeQ quality labels ship in the repo under `data/eyeq/` and are filtered against the
+preprocessed images.
 
 Grid5000 (OAR):
 

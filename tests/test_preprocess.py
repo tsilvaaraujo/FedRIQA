@@ -5,11 +5,13 @@ OpenCV, so it is skipped when ``cv2`` is unavailable (e.g. the local dev venv);
 it exercises the real path on the cluster/container where the ``preprocess``
 extra is installed.
 """
+import os
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from riqa.preprocess import filter_csv, process_split
+from riqa.preprocess import filter_csv, list_images, process_split
 
 
 def test_filter_csv_keeps_only_present_images(tmp_path):
@@ -56,6 +58,20 @@ def test_process_split_crops_and_resizes(tmp_path):
     read = cv2.imread(str(out))
     assert read is not None
     assert read.shape == (256, 256, 3)
+
+
+def test_list_images_recursive_finds_nested(tmp_path):
+    raw = tmp_path / "raw"
+    (raw / "p1").mkdir(parents=True)
+    (raw / "p2").mkdir(parents=True)
+    (raw / "top.jpg").write_bytes(b"x")
+    (raw / "p1" / "1_l1.jpg").write_bytes(b"x")
+    (raw / "p2" / "2_r1.jpg").write_bytes(b"x")
+
+    assert len(list_images(str(raw), "*.jpg")) == 1
+    found = list_images(str(raw), "*.jpg", recursive=True)
+    assert len(found) == 3
+    assert [os.path.basename(p) for p in found] == ["1_l1.jpg", "2_r1.jpg", "top.jpg"]
 
 
 def test_process_split_skips_existing(tmp_path):

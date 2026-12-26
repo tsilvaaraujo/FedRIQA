@@ -46,6 +46,13 @@ def _dst_png(image_path: str, save_dir: str) -> str:
     return os.path.join(save_dir, stem + ".png")
 
 
+def list_images(raw_dir: str, pattern: str = "*.jpeg", recursive: bool = False) -> List[str]:
+    """Sorted paths matching ``pattern`` under ``raw_dir`` (any depth if ``recursive``)."""
+    if recursive:
+        return sorted(glob(os.path.join(raw_dir, "**", pattern), recursive=True))
+    return sorted(glob(os.path.join(raw_dir, pattern)))
+
+
 def process_image(image_path: str, save_dir: str, size: int = 800):
     """Preprocess one raw fundus image into ``save_dir`` as a PNG.
 
@@ -78,14 +85,17 @@ def process_split(
     pattern: str = "*.jpeg",
     size: int = 800,
     workers: Optional[int] = None,
+    recursive: bool = False,
 ) -> dict:
     """Preprocess every image matching ``pattern`` in ``raw_dir`` into ``out_dir``.
 
     ``workers`` of 0 or 1 runs serially (handy for tests); otherwise a process
-    pool is used. Returns a stats dict (found/success/failures/times).
+    pool is used. ``recursive`` matches ``pattern`` at any depth and flattens the
+    output to ``{stem}.png`` (image stems must be unique across subdirectories).
+    Returns a stats dict (found/success/failures/times).
     """
     os.makedirs(out_dir, exist_ok=True)
-    image_list: List[str] = sorted(glob(os.path.join(raw_dir, pattern)))
+    image_list: List[str] = list_images(raw_dir, pattern, recursive)
     worker = partial(process_image, save_dir=out_dir, size=size)
 
     success = 0
@@ -146,7 +156,8 @@ def filter_csv(csv_path: str, images_dir: str, out_path: str) -> dict:
 def _cmd_process(args: argparse.Namespace) -> int:
     t0 = time.time()
     stats = process_split(
-        args.raw_dir, args.out_dir, pattern=args.pattern, size=args.size, workers=args.workers
+        args.raw_dir, args.out_dir, pattern=args.pattern, size=args.size,
+        workers=args.workers, recursive=args.recursive,
     )
     elapsed = time.time() - t0
     avg = sum(stats["times"]) / len(stats["times"]) if stats["times"] else 0.0
@@ -180,6 +191,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--raw-dir", required=True, help="Directory with raw fundus images.")
     p.add_argument("--out-dir", required=True, help="Output directory for processed PNGs.")
     p.add_argument("--pattern", default="*.jpeg", help="Glob for raw images (default: *.jpeg).")
+    p.add_argument("--recursive", action="store_true",
+                   help="Match the pattern at any depth, flattening output to {stem}.png.")
     p.add_argument("--size", type=int, default=800, help="Output square size (default: 800).")
     p.add_argument("--workers", type=int, default=None,
                    help="Process pool size; 0 or 1 runs serially (default: all CPUs).")
