@@ -7,15 +7,17 @@ set -euo pipefail
 # the datasets ship with; override any path with the env vars below):
 #
 #   DATA_ROOT/
-#     eyePACS/train/*.jpeg                                  (unzip the split zips first)
+#     eyePACS/train/**/*.jpeg                               (unzip the split zips first)
 #     DeepDRiD/regular_fundus_images/regular-fundus-{training,validation}/
 #         Images/**/<image_id>.jpg + regular-fundus-{training,validation}.csv
 #     MSHF/AI-use/{train,test}/*.jpg + MSHF/MSHF_quality_scores.xlsx
 #
 # EyeQ labels come from the repo (data/eyeq/*.filtered.csv, bind-mounted at /project)
 # and are filtered against the preprocessed pool. Processed PNGs land under
-# DATA_ROOT/processed/. eyePACS ships as split zips; reassemble and extract them once:
-#   cd "$DATA_ROOT/eyePACS" && zip -s 0 train.zip.001 --out train.zip && unzip -d train train.zip
+# DATA_ROOT/processed/. eyePACS ships as a single zip split into byte parts;
+# concatenate and extract it once (the EyeQ images are globbed recursively, so the
+# exact extracted subdirectory does not matter):
+#   cd "$DATA_ROOT/eyePACS" && cat train.zip.0* > train.zip && unzip train.zip
 #
 # Usage: preprocess_datasets.sh [eyeq] [deepdrid] [mshf]   (default: all three)
 #        --federation-only          only (re)write federation.json, skip processing
@@ -54,7 +56,7 @@ prep() {
 
 process_eyeq() {
     prep process --raw-dir "${EYEQ_RAW:-/data/eyePACS/train}" --out-dir "${PROC}/eyeq/images" \
-        --pattern "${EYEQ_PATTERN:-*.jpeg}" --size "${SIZE}"
+        --pattern "${EYEQ_PATTERN:-*.jpeg}" --recursive --size "${SIZE}"
     for split in train test; do
         prep filter-csv --csv "/project/data/eyeq/Label_EyeQ_${split}.filtered.csv" \
             --images-dir "${PROC}/eyeq/images" --out "${PROC}/eyeq/Label_EyeQ_${split}.filtered.csv"
