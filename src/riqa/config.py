@@ -64,7 +64,10 @@ class RiqaConfig:
     # GPUs to train on per process. 1 keeps the single-device path (default);
     # >1 (or 0 = all visible) enables DDP, capped by the GPUs actually visible.
     num_gpus: int = 1
-    ddp_find_unused: bool = False
+    # MCF-Net registers an unused top-level DenseNet-121 (only its classifier's
+    # in_features is read), so some parameters never receive a gradient; DDP needs
+    # this to tolerate them rather than error at the reduction.
+    ddp_find_unused: bool = True
 
     # --- data ---
     crop_size: int = 224
