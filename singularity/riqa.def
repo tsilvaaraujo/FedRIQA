@@ -9,10 +9,13 @@ From: python:3.11-slim
     pip install --no-cache-dir torch torchvision --index-url {{ TORCH_INDEX }}
     pip install --no-cache-dir numpy pandas scikit-learn pillow opencv-python-headless openpyxl
     mkdir -p /project
+    export TORCH_HOME=/opt/torch
+    python -c "import torchvision.models as m; m.densenet121(weights=m.DenseNet121_Weights.DEFAULT)"
 
 %environment
     export PYTHONNOUSERSITE=1
     export PYTHONPATH="/project/src:${PYTHONPATH:-}"
+    export TORCH_HOME=/opt/torch
 
 %runscript
     exec python3 "$@"
