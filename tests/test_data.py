@@ -1,7 +1,7 @@
 import numpy as np
 
 from riqa import transforms as T
-from riqa.data import iid_partition, load_split
+from riqa.data import iid_partition, load_split, train_val_split
 
 
 def test_load_split_shapes(cfg):
@@ -28,3 +28,26 @@ def test_iid_partition_disjoint_and_complete():
     assert sorted(allidx.tolist()) == list(range(n))  # covers every row once
     # deterministic
     assert np.array_equal(parts[0], iid_partition(n, k, 0, seed=0))
+
+
+def test_train_val_split_disjoint_complete_and_deterministic():
+    tr, va = train_val_split(20, val_frac=0.25, seed=0)
+    assert len(va) == 5 and len(tr) == 15
+    assert sorted(tr.tolist() + va.tolist()) == list(range(20))  # covers every row once
+    assert set(tr).isdisjoint(set(va))
+    tr2, va2 = train_val_split(20, val_frac=0.25, seed=0)
+    assert np.array_equal(tr, tr2) and np.array_equal(va, va2)  # deterministic
+
+
+def test_train_val_split_stratified_keeps_each_class():
+    labels = [0] * 10 + [1] * 10 + [2] * 4
+    tr, va = train_val_split(len(labels), val_frac=0.1, seed=0, stratify=labels)
+    labels = np.asarray(labels)
+    # every class contributes at least one validation row (round(4 * .1) == 0 -> forced 1)
+    assert set(labels[va]) == {0, 1, 2}
+    assert set(tr).isdisjoint(set(va))
+
+
+def test_train_val_split_zero_frac_holds_nothing_out():
+    tr, va = train_val_split(8, val_frac=0.0, seed=0)
+    assert len(va) == 0 and len(tr) == 8

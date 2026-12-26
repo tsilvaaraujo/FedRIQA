@@ -161,7 +161,7 @@ def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proxima
     )
     sampler = DistributedSampler(subset, num_replicas=world_size, rank=rank, shuffle=True, seed=cfg.seed)
     loader = DataLoader(
-        subset, batch_size=cfg.batch_size, sampler=sampler,
+        subset, batch_size=cfg.batch_size, sampler=sampler, drop_last=True,
         num_workers=cfg.num_workers, pin_memory=(device.type == "cuda"),
     )
     criterion = _make_criterion(subset, cfg, device)

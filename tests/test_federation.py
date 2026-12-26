@@ -58,7 +58,7 @@ def _federation(eyeq_dir, deepdrid_dir):
 
 def test_federation_reports_per_dataset_metrics(eyeq_dir, deepdrid_dir):
     base, clients = _federation(eyeq_dir, deepdrid_dir)
-    metrics = simulate.run_federation(base, clients, rounds=1)
+    metrics, _ = simulate.run_federation(base, clients, rounds=1)
     assert metrics["round"] == 1
     assert "EyeQ/accuracy" in metrics
     assert "DeepDRiD/attr/macro_f1" in metrics
@@ -87,22 +87,22 @@ def test_drop_attribute_clients_keeps_general_only(eyeq_dir, deepdrid_dir):
 
 def test_no_attr_ablation_trains_general_only(eyeq_dir, deepdrid_dir):
     base, clients = _federation(eyeq_dir, deepdrid_dir)
-    metrics = simulate.run_federation(base, simulate.drop_attribute_clients(clients), rounds=1)
+    metrics, _ = simulate.run_federation(base, simulate.drop_attribute_clients(clients), rounds=1)
     assert any(k.startswith("EyeQ/") for k in metrics)
     assert not any(k.startswith("DeepDRiD/") for k in metrics)
 
 
 def test_federation_is_deterministic(eyeq_dir, deepdrid_dir):
     base, clients = _federation(eyeq_dir, deepdrid_dir)
-    m1 = simulate.run_federation(base, clients, rounds=1)
-    m2 = simulate.run_federation(base, clients, rounds=1)
+    m1, _ = simulate.run_federation(base, clients, rounds=1)
+    m2, _ = simulate.run_federation(base, clients, rounds=1)
     assert m1["EyeQ/accuracy"] == m2["EyeQ/accuracy"]
     assert m1["DeepDRiD/attr/macro_f1"] == m2["DeepDRiD/attr/macro_f1"]
 
 
 def test_federation_fedprox_runs(eyeq_dir, deepdrid_dir):
     base, clients = _federation(eyeq_dir, deepdrid_dir)
-    metrics = simulate.run_federation(base, clients, rounds=1, proximal_mu=0.1)
+    metrics, _ = simulate.run_federation(base, clients, rounds=1, proximal_mu=0.1)
     assert "DeepDRiD/attr/macro_f1" in metrics
 
 
@@ -171,7 +171,7 @@ def test_scaffold_federation_runs_and_masks(eyeq_dir, deepdrid_dir):
     focus0 = model.attr_heads["focus"][0].weight.detach().clone()
     clarity0 = model.attr_heads["clarity"][0].weight.detach().clone()
 
-    metrics = simulate.run_scaffold_federation(base, clients, rounds=1, model=model)
+    metrics, _ = simulate.run_scaffold_federation(base, clients, rounds=1, model=model)
 
     assert "EyeQ/accuracy" in metrics and "DeepDRiD/attr/macro_f1" in metrics
     # the control-variate correction only touches params with a gradient, so masking holds

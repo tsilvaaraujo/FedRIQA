@@ -275,3 +275,33 @@ def iid_partition(num_rows: int, num_partitions: int, partition_id: int, seed: i
         raise ValueError("partition_id out of range")
     order = np.random.default_rng(seed).permutation(num_rows)
     return np.array_split(order, num_partitions)[partition_id]
+
+
+def train_val_split(num_rows: int, val_frac: float, seed: int = 0, stratify=None):
+    """Deterministic ``(train_idx, val_idx)`` holding out ``val_frac`` of the rows.
+
+    With ``stratify`` (one label per row) the hold-out is drawn per class so the
+    validation set keeps the class balance, and a class with two or more rows
+    always yields at least one validation row. ``val_frac <= 0`` (or fewer than
+    two rows) returns every row for training and an empty validation set.
+    """
+    all_idx = np.arange(num_rows)
+    if val_frac <= 0 or num_rows < 2:
+        return all_idx, np.array([], dtype=int)
+
+    rng = np.random.default_rng(seed)
+    if stratify is None:
+        groups = [all_idx]
+    else:
+        stratify = np.asarray(stratify)
+        groups = [all_idx[stratify == c] for c in np.unique(stratify)]
+
+    train_idx, val_idx = [], []
+    for members in groups:
+        members = rng.permutation(members)
+        n_val = int(round(len(members) * val_frac))
+        if n_val == 0 and len(members) >= 2:
+            n_val = 1
+        val_idx.extend(members[:n_val])
+        train_idx.extend(members[n_val:])
+    return np.sort(np.array(train_idx, dtype=int)), np.sort(np.array(val_idx, dtype=int))
