@@ -38,11 +38,18 @@ env). The container reads `EYEQ_*` / `ATTR_*` from `CONTAINER_ENV`.
 Frontier (SLURM):
 
 ```bash
-cp scripts/conf/frontier.env.example scripts/conf/frontier.env   # edit <project>
+cd singularity && bash build_images.sh --backend rocm && cd ..   # one-time, login node
+cp scripts/conf/frontier.env.example scripts/conf/frontier.env   # set PROJECT_DIR + DATA_ROOT
 source scripts/conf/frontier.env
+bash scripts/preprocess_datasets.sh                              # one-time; writes federation.json
 bash scripts/submit.sh --account <alloc> --regen --dry-run        # inspect first
 bash scripts/submit.sh --account <alloc> --throttle 4             # 4 nodes at once
 ```
+
+`frontier.env` derives everything from two paths (`PROJECT_DIR`, `DATA_ROOT`), and
+`preprocess_datasets.sh` crops/resizes the raw datasets staged under `DATA_ROOT`
+(`eyeq/ deepdrid/ mshf/` layout) in-container and writes `conf/federation.json` for
+the ones it processed, so neither file is edited by hand.
 
 Grid5000 (OAR):
 

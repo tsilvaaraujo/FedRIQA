@@ -7,7 +7,7 @@ From: python:3.11-slim
 
 %post
     pip install --no-cache-dir torch torchvision --index-url {{ TORCH_INDEX }}
-    pip install --no-cache-dir numpy pandas scikit-learn pillow
+    pip install --no-cache-dir numpy pandas scikit-learn pillow opencv-python-headless openpyxl
     mkdir -p /project
 
 %environment
