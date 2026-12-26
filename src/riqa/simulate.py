@@ -32,6 +32,7 @@ from . import explain
 from . import federated as fed
 from . import transforms as T
 from .aggregate import ServerOptimizer, aggregate_delta, fedavg, fednova, trained_param_mask
+from .distributed import configure_miopen
 from .config import RiqaConfig
 from .data import iid_partition, load_split
 from .repro import seed_everything, seed_worker, seeded_generator, write_run_record
@@ -453,6 +454,7 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    configure_miopen("main")
     cfg = RiqaConfig(
         dataset=args.dataset, pretrained=args.pretrained, lr=args.lr,
         batch_size=args.batch_size, local_epochs=args.local_epochs, seed=args.seed,

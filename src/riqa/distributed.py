@@ -37,6 +37,27 @@ def effective_world_size(num_gpus: Optional[int]) -> int:
     return min(int(num_gpus), gpus)
 
 
+def configure_miopen(tag: str) -> None:
+    """Point MIOpen's SQLite DB and kernel cache at a node-local, per-tag directory.
+
+    MIOpen keeps a performance DB and compiled-kernel cache in SQLite under ``$HOME``
+    by default; on Frontier's NFS home SQLite locking fails ("disk I/O error"), and
+    several DDP ranks sharing one DB contend. A node-local directory keyed by ``tag``
+    (the rank, or "main") avoids both, and persists across rounds so kernels compile
+    once per rank rather than every spawn. No-op without a GPU, so CPU runs and tests
+    are untouched. Override the base with ``RIQA_MIOPEN_DIR``.
+    """
+    if not torch.cuda.is_available():
+        return
+    path = os.path.join(os.environ.get("RIQA_MIOPEN_DIR", "/tmp/miopen"), tag)
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        return
+    os.environ["MIOPEN_USER_DB_PATH"] = path
+    os.environ["MIOPEN_CUSTOM_CACHE_DIR"] = path
+
+
 def find_free_port() -> int:
     s = socket.socket()
     s.bind(("", 0))
@@ -100,6 +121,7 @@ def local_device() -> torch.device:
 
 
 def _entry(rank, world_size, port, backend, worker_fn, worker_args, result_path):
+    configure_miopen(f"rank{rank}")
     os.environ["MASTER_ADDR"] = os.environ.get("MASTER_ADDR", "127.0.0.1")
     os.environ["MASTER_PORT"] = str(port)
     dist.init_process_group(backend=backend or pick_backend(), rank=rank, world_size=world_size)
