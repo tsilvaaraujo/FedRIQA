@@ -79,6 +79,19 @@ def test_federation_masks_unannotated_heads(eyeq_dir, deepdrid_dir):
     assert not torch.equal(model.attr_heads["clarity"][0].weight, clarity0)
 
 
+def test_drop_attribute_clients_keeps_general_only(eyeq_dir, deepdrid_dir):
+    _, clients = _federation(eyeq_dir, deepdrid_dir)
+    general = simulate.drop_attribute_clients(clients)
+    assert [c.dataset for c in general] == ["EyeQ"]
+
+
+def test_no_attr_ablation_trains_general_only(eyeq_dir, deepdrid_dir):
+    base, clients = _federation(eyeq_dir, deepdrid_dir)
+    metrics = simulate.run_federation(base, simulate.drop_attribute_clients(clients), rounds=1)
+    assert any(k.startswith("EyeQ/") for k in metrics)
+    assert not any(k.startswith("DeepDRiD/") for k in metrics)
+
+
 def test_federation_is_deterministic(eyeq_dir, deepdrid_dir):
     base, clients = _federation(eyeq_dir, deepdrid_dir)
     m1 = simulate.run_federation(base, clients, rounds=1)

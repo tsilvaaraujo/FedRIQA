@@ -211,6 +211,12 @@ record. `--clients` and `--dataset` are ignored in this mode. Every aggregator w
 here, SCAFFOLD included (each client corrects its gradients with the control
 variates and uses its own general or attribute loss).
 
+`--ablation no-attr` drops the attribute clients and trains the general head
+alone, the baseline for the attribute ablation: run the same federation with and
+without it and compare `EyeQ/usable_f1`. The attribute sites carry only attribute
+supervision, so the gain the full federation shows over this arm is attributable to
+the attribute mechanism.
+
 ## Federated use (enerfl-benchmarking)
 
 The benchmark reuses the same `federated.py` adapters and `aggregate.fedavg`,
