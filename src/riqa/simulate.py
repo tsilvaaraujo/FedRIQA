@@ -440,6 +440,8 @@ def parse_args(argv=None):
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=0.004)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--num-gpus", type=int, default=0,
+                   help="GPUs per client for the general head's local DDP (0 = all visible).")
     p.add_argument("--no-pretrained", dest="pretrained", action="store_false")
     p.add_argument("--train-csv", default=None)
     p.add_argument("--train-images-dir", default=None)
@@ -454,6 +456,7 @@ def main(argv=None):
     cfg = RiqaConfig(
         dataset=args.dataset, pretrained=args.pretrained, lr=args.lr,
         batch_size=args.batch_size, local_epochs=args.local_epochs, seed=args.seed,
+        num_gpus=args.num_gpus,
         server_lr=args.server_lr, server_momentum=args.server_momentum,
         server_beta1=args.server_beta1, server_beta2=args.server_beta2, server_tau=args.server_tau,
         train_csv=args.train_csv, test_csv=args.test_csv,

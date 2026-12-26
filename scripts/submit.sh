@@ -81,7 +81,7 @@ B_ACCOUNT="${ACCOUNT}"; B_QOS="${QOS}"; B_LOG_DIR="${LOG_DIR}"
 export SCRIPTS_DIR B_WALLTIME B_NODES B_PARTITION B_ACCOUNT B_QOS B_LOG_DIR
 
 if [[ "${ARRAY_MODE}" == "1" ]]; then
-    B_TAG="riqa-array"
+    B_TAG="${JOB_NAME}-array"
     if [[ "${SCHEDULER}" == "slurm" ]]; then
         B_ARRAY_SPEC="${START}-${END}%${THROTTLE}"
         export B_TAG B_ARRAY_SPEC
@@ -104,7 +104,7 @@ fi
 
 submitted=0
 for idx in $(seq "${START}" "${END}"); do
-    B_TAG="riqa-run${idx}"
+    B_TAG="${JOB_NAME}-run${idx}"
     B_CMD="bash '${SCRIPTS_DIR}/array_task.sh' ${idx}"
     export B_TAG B_CMD
     if [[ "${DRY_RUN}" == "1" ]]; then
