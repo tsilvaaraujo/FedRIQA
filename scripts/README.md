@@ -76,6 +76,11 @@ points (default `/project/scripts/conf/federation.json`):
 cp scripts/conf/federation.example.json scripts/conf/federation.json
 ```
 
+For the attribute ablation, run the federation sweep twice: `ABLATION=none` (the
+default, the full federation) and `ABLATION=no-attr` (the general head trained
+alone). The second run tags its records `_noattr`, so both land side by side under
+`RESULTS_DIR`; compare `EyeQ/usable_f1` between them.
+
 `simulate` (one dataset partitioned IID across `CLIENTS`) and `central` are
 single-dataset baselines and use `DATASETS` / `CLIENTS`. `fedprox` gets
 `PROXIMAL_MU`; the adaptive server optimisers get `ADAPTIVE_SERVER_LR` (smaller than

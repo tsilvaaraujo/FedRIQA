@@ -207,7 +207,10 @@ Metrics come back keyed by dataset (`EyeQ/kappa`, `DeepDRiD/attr/clarity/auroc`,
 where the test set has both classes), balanced accuracy, F1 and accuracy, plus the
 macros over the client's annotated attributes. The run prints a per-dataset table of
 these; `riqa.explain.format_attribute_table` renders the same table from a run
-record. `--clients` and `--dataset` are ignored in this mode. Every aggregator works
+record. The general (EyeQ) client also reports decision-explanation fidelity
+(`EyeQ/fidelity/reject_coverage`, the fraction of rejected images where an attribute
+head flags a problem, and `EyeQ/fidelity/good_silence`, the fraction of Good images
+with none flagged). `--clients` and `--dataset` are ignored in this mode. Every aggregator works
 here, SCAFFOLD included (each client corrects its gradients with the control
 variates and uses its own general or attribute loss).
 

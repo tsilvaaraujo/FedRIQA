@@ -37,12 +37,13 @@ algo_extra() {
 
 if [[ "${task}" == "federation" ]]; then
     tag="fed_${algo}_r${rounds}_s${seed}"
+    [[ "${ABLATION}" == "none" ]] || tag="${tag}_${ABLATION//-/}"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
     cmd=("${CONTAINER_CMD}" run \
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
         -m riqa.simulate --federation "${FEDERATION_FILE}" --algo "${algo}" --rounds "${rounds}" \
-        --seed "${seed}" --local-epochs "${LOCAL_EPOCHS}" \
+        --seed "${seed}" --ablation "${ABLATION}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
         ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
