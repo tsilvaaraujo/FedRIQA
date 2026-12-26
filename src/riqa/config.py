@@ -70,6 +70,10 @@ class RiqaConfig:
     ddp_find_unused: bool = True
 
     # --- data ---
+    # Fraction of each client's training data held out for per-round validation,
+    # so convergence and round selection never touch the official test set; 0
+    # disables it and trains on everything.
+    val_frac: float = 0.1
     crop_size: int = 224
     num_workers: int = 4
     seed: int = 0

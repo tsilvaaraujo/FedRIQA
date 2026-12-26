@@ -32,6 +32,7 @@ def test_scaffold_correction_shifts_step_by_control_variates():
 
 def test_simulate_scaffold_runs(cfg):
     # two rounds so round 2 trains with a non-zero control variate
-    metrics = simulate.run_scaffold(cfg, num_clients=2, rounds=2)
+    metrics, history = simulate.run_scaffold(cfg, num_clients=2, rounds=2)
     assert metrics["round"] == 2
     assert "accuracy" in metrics
+    assert len(history) == 2
