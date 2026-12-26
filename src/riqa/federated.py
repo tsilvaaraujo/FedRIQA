@@ -187,7 +187,9 @@ def _local_train_ddp(model, subset, cfg: RiqaConfig, proximal_mu: float, world_s
     result = D.ddp_spawn(world_size, _ddp_worker, (global_state, subset, cfg, proximal_mu))
     if result is None:
         raise RuntimeError("DDP local training returned no result from rank 0")
-    model.load_state_dict(result["state_dict"])
+    # The general DDP worker returns only the general heads; attribute heads stay
+    # at their incoming global values, which masked aggregation expects.
+    model.load_state_dict(result["state_dict"], strict=False)
     return {"train_loss": float(result["train_loss"]), "num-examples": len(subset)}
 
 
