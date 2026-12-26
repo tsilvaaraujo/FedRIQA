@@ -5,6 +5,7 @@ distributed code path (spawn, DistributedSampler sharding, DDP gradient sync,
 rank-0 result gather) is exercised on CPU. A real multi-GPU speedup is validated
 on the cluster.
 """
+import os
 import pickle
 
 import numpy as np
@@ -31,6 +32,23 @@ def test_mcfdataset_is_picklable(cfg):
     assert hsv.shape == (3, cfg.crop_size, cfg.crop_size)
     assert lab.shape == (3, cfg.crop_size, cfg.crop_size)
     assert label.shape == (cfg.n_classes,)
+
+
+def test_configure_miopen_noop_without_gpu(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.delenv("MIOPEN_USER_DB_PATH", raising=False)
+    D.configure_miopen("rank0")
+    assert "MIOPEN_USER_DB_PATH" not in os.environ
+
+
+def test_configure_miopen_sets_local_per_tag_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setenv("RIQA_MIOPEN_DIR", str(tmp_path))
+    D.configure_miopen("rank3")
+    expected = str(tmp_path / "rank3")
+    assert os.environ["MIOPEN_USER_DB_PATH"] == expected
+    assert os.environ["MIOPEN_CUSTOM_CACHE_DIR"] == expected
+    assert os.path.isdir(expected)
 
 
 def test_effective_world_size(monkeypatch):
