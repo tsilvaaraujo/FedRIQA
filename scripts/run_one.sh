@@ -28,6 +28,9 @@ gpu=()
 pretrained=()
 [[ "${PRETRAINED}" == "1" ]] || pretrained=(--no-pretrained)
 
+amp=()
+[[ "${AMP}" == "1" ]] && amp=(--amp)
+
 algo_extra() {
     case "${algo}" in
         fedprox) echo "--proximal-mu ${PROXIMAL_MU}" ;;
@@ -45,7 +48,7 @@ if [[ "${task}" == "federation" ]]; then
         -m riqa.simulate --federation "${FEDERATION_FILE}" --algo "${algo}" --rounds "${rounds}" \
         --seed "${seed}" --ablation "${ABLATION}" --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
-        ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
+        ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
     tag="${dataset}_${algo}_c${clients}_r${rounds}_s${seed}"
     record="${RESULTS_DIR}/${tag}.json"
@@ -55,7 +58,7 @@ elif [[ "${task}" == "simulate" ]]; then
         -m riqa.simulate --algo "${algo}" --clients "${clients}" --rounds "${rounds}" \
         --seed "${seed}" --dataset "${dataset}" --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
-        ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
+        ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 else
     tag="central_${dataset}_s${seed}"
     outdir="${RESULTS_DIR}/${tag}"
@@ -63,7 +66,7 @@ else
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
         -m riqa.train --epochs "${EPOCHS}" --seed "${seed}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --model-dir "${outdir}" \
-        ${pretrained[@]+"${pretrained[@]}"})
+        ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"})
 fi
 
 echo "[run_one] ${tag}"

@@ -26,7 +26,7 @@ from . import distributed as D
 from . import transforms as T
 from .config import RiqaConfig
 from .data import load_split
-from .engine import evaluate, train_one_epoch
+from .engine import evaluate, set_amp, train_one_epoch
 from .metric import compute_metric
 from .model import dense121_mcs
 from .repro import seed_everything, seed_worker, seeded_generator
@@ -71,6 +71,7 @@ def parse_args(argv=None) -> RiqaConfig:
     p.add_argument("--lr-scheduler", default="cosine", choices=["cosine", "step", "none"])
     p.add_argument("--no-pretrained", dest="pretrained", action="store_false")
     p.add_argument("--class-weighted", action="store_true")
+    p.add_argument("--amp", action="store_true", help="bf16 autocast over the forward passes (GPU only)")
     p.add_argument("--num-workers", type=int, default=4)
     p.add_argument("--crop-size", type=int, default=224)
     p.add_argument("--seed", type=int, default=0)
@@ -86,6 +87,7 @@ def parse_args(argv=None) -> RiqaConfig:
         weight_decay=args.weight_decay,
         batch_size=args.batch_size,
         class_weighted=args.class_weighted,
+        amp=args.amp,
         crop_size=args.crop_size,
         epochs=args.epochs,
         warmup_epochs=args.warmup_epochs,
@@ -122,6 +124,7 @@ def main(argv=None) -> float:
     else:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     seed_everything(cfg.seed)  # same seed on every rank -> identical model init
+    set_amp(cfg.amp)
 
     if not cfg.train_csv or not cfg.train_images_dir:
         raise SystemExit("train CSV / images dir required (flags or EYEQ_* env)")

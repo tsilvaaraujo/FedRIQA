@@ -68,6 +68,9 @@ class RiqaConfig:
     # in_features is read), so some parameters never receive a gradient; DDP needs
     # this to tolerate them rather than error at the reduction.
     ddp_find_unused: bool = True
+    # bf16 autocast over the forward passes (no-op off CUDA). The loss stays fp32,
+    # so BCELoss is safe; this cuts compute and activation memory on the GPUs.
+    amp: bool = False
 
     # --- data ---
     # Fraction of each client's training data held out for per-round validation,

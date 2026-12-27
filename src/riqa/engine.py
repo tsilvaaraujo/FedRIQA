@@ -4,6 +4,7 @@ Shared by the standalone trainer (``riqa.train``) and the federated adapters
 (``riqa.federated``); they know nothing about Flower or DDP. ``train_one_epoch``
 adds a FedProx proximal term when ``proximal_mu > 0`` (a no-op otherwise).
 """
+import contextlib
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -12,6 +13,25 @@ from sklearn.metrics import balanced_accuracy_score, f1_score, roc_auc_score
 
 from . import taxonomy as tax
 from .loss import masked_attribute_loss, mcf_loss
+
+_AMP = {"enabled": False, "dtype": torch.bfloat16}
+
+
+def set_amp(enabled: bool, dtype=torch.bfloat16) -> None:
+    """Toggle bf16 autocast over the forward passes; call once per process.
+
+    Autocast only covers the forward (the three DenseNet branches); the loss and
+    any numpy conversion run in fp32, so BCELoss stays valid. Off CUDA this is a
+    no-op, which keeps CPU tests in full precision.
+    """
+    _AMP["enabled"] = bool(enabled)
+    _AMP["dtype"] = dtype
+
+
+def _autocast(device):
+    if _AMP["enabled"] and getattr(device, "type", str(device)) == "cuda":
+        return torch.autocast(device_type="cuda", dtype=_AMP["dtype"])
+    return contextlib.nullcontext()
 
 
 def _add_proximal_grad(model, global_params: Sequence[torch.Tensor], proximal_mu: float) -> None:
@@ -59,8 +79,9 @@ def train_one_epoch(
         labels = labels.to(device, non_blocking=True)
 
         optimizer.zero_grad()
-        outputs = model(img_a, img_b, img_c)
-        loss = mcf_loss(outputs[: len(loss_w)], labels, loss_w, criterion)
+        with _autocast(device):
+            outputs = model(img_a, img_b, img_c)
+        loss = mcf_loss([o.float() for o in outputs[: len(loss_w)]], labels, loss_w, criterion)
         loss.backward()
         if proximal_mu > 0 and global_params is not None:
             _add_proximal_grad(model, global_params, proximal_mu)
@@ -86,7 +107,9 @@ def evaluate(model, loader, criterion, loss_w, device) -> Tuple[float, np.ndarra
         img_b = img_b.to(device, non_blocking=True)
         img_c = img_c.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
-        fused = model(img_a, img_b, img_c)[4]
+        with _autocast(device):
+            fused = model(img_a, img_b, img_c)[4]
+        fused = fused.float()
         running += criterion(fused, labels).item()
         n_batches += 1
         preds.append(fused.cpu())
@@ -136,7 +159,9 @@ def train_one_epoch_attr(
         targets = _attr_targets(batch, present, device)
 
         optimizer.zero_grad()
-        attr_out = model(img_a, img_b, img_c)[-1]
+        with _autocast(device):
+            attr_out = model(img_a, img_b, img_c)[-1]
+        attr_out = {name: value.float() for name, value in attr_out.items()}
         loss = masked_attribute_loss(attr_out, targets, present, attr_criterion)
         loss.backward()
         if proximal_mu > 0 and global_params is not None:
@@ -163,10 +188,11 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
     gts = {a: [] for a in present}
     for batch in loader:
         img_a, img_b, img_c = _attr_views(batch, device)
-        attr_out = model(img_a, img_b, img_c)[-1]
+        with _autocast(device):
+            attr_out = model(img_a, img_b, img_c)[-1]
         attr = batch["attr"]
         for a in present:
-            probs[a].append(attr_out[a].view(-1).cpu())
+            probs[a].append(attr_out[a].view(-1).float().cpu())
             gts[a].append(attr[:, tax.attribute_index(a)].cpu())
 
     out: Dict[str, float] = {}
@@ -212,7 +238,8 @@ def evaluate_fidelity(model, loader, device, attributes=None, reject_index: int 
         img_a = img_a.to(device, non_blocking=True)
         img_b = img_b.to(device, non_blocking=True)
         img_c = img_c.to(device, non_blocking=True)
-        outputs = model(img_a, img_b, img_c)
+        with _autocast(device):
+            outputs = model(img_a, img_b, img_c)
         decision = outputs[4].argmax(dim=1)
         attr = outputs[-1]
         flagged = torch.zeros_like(decision, dtype=torch.bool)
@@ -241,8 +268,9 @@ def general_batch_loss(loss_w: Sequence[float], criterion):
         img_b = img_b.to(device, non_blocking=True)
         img_c = img_c.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
-        outputs = model(img_a, img_b, img_c)
-        return mcf_loss(outputs[: len(loss_w)], labels, loss_w, criterion)
+        with _autocast(device):
+            outputs = model(img_a, img_b, img_c)
+        return mcf_loss([o.float() for o in outputs[: len(loss_w)]], labels, loss_w, criterion)
     return loss_fn
 
 
@@ -251,7 +279,9 @@ def attr_batch_loss(present: Sequence[str], attr_criterion=None):
     def loss_fn(model, batch, device):
         img_a, img_b, img_c = _attr_views(batch, device)
         targets = _attr_targets(batch, present, device)
-        attr_out = model(img_a, img_b, img_c)[-1]
+        with _autocast(device):
+            attr_out = model(img_a, img_b, img_c)[-1]
+        attr_out = {name: value.float() for name, value in attr_out.items()}
         return masked_attribute_loss(attr_out, targets, present, attr_criterion)
     return loss_fn
 
