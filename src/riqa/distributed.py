@@ -118,7 +118,12 @@ def init_from_env() -> int:
     """
     world_size = int(os.environ.get("WORLD_SIZE", "1"))
     if world_size > 1 and not dist.is_initialized():
-        dist.init_process_group(backend=pick_backend())
+        device_id = None
+        if torch.cuda.is_available():
+            local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+            torch.cuda.set_device(local_rank)
+            device_id = torch.device("cuda", local_rank)
+        dist.init_process_group(backend=pick_backend(), device_id=device_id)
     return world_size
 
 
@@ -139,10 +144,14 @@ def _entry(rank, world_size, port, backend, worker_fn, worker_args, result_path)
     configure_miopen(f"rank{rank}")
     os.environ["MASTER_ADDR"] = os.environ.get("MASTER_ADDR", "127.0.0.1")
     os.environ["MASTER_PORT"] = str(port)
-    dist.init_process_group(backend=backend or pick_backend(), rank=rank, world_size=world_size)
+    device_id = None
+    if torch.cuda.is_available():
+        torch.cuda.set_device(rank)
+        device_id = torch.device("cuda", rank)
+    dist.init_process_group(
+        backend=backend or pick_backend(), rank=rank, world_size=world_size, device_id=device_id
+    )
     try:
-        if torch.cuda.is_available():
-            torch.cuda.set_device(rank)
         out = worker_fn(rank, world_size, *worker_args)
         if rank == 0 and out is not None:
             torch.save(out, result_path)
