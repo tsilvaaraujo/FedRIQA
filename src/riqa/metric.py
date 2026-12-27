@@ -49,11 +49,17 @@ def compute_metric(datanpGT, datanpPRED, target_names):
             }
         )
 
-    mPrecision = sum(tp) / sum(tp + fp)
-    mRecall = sum(tp) / sum(tp + fn)
-
-    # Per-class (one-vs-rest) accuracy.
-    Accuracy_per_class = (tp + tn) / (tp + tn + fp + fn)
+    # A class with no predicted or actual positives yields 0/0 = nan; keep that
+    # value (comparability with the EyeQ reproduction) but silence the warning.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mPrecision = sum(tp) / sum(tp + fp)
+        mRecall = sum(tp) / sum(tp + fn)
+        Sensitivity = tp / (tp + fn)
+        Precision = tp / (tp + fp)
+        Specificity = tn / (fp + tn)
+        micro_Specificity = sum(tn) / sum(fp + tn)
+        micro_F1 = 2 * mPrecision * mRecall / (mPrecision + mRecall)
+        Accuracy_per_class = (tp + tn) / (tp + tn + fp + fn)
 
     output = {
         "class_name": target_names,
@@ -64,9 +70,9 @@ def compute_metric(datanpGT, datanpPRED, target_names):
         "Kappa": cohen_kappa_score(datanpGT, argmaxPRED, weights="quadratic"),
         "Accuracy": Accuracy_score,
         "Accuracy_per_class": Accuracy_per_class,
-        "Sensitivity": tp / (tp + fn),
-        "Precision": tp / (tp + fp),
-        "Specificity": tn / (fp + tn),
+        "Sensitivity": Sensitivity,
+        "Precision": Precision,
+        "Specificity": Specificity,
         "ROC_curve": ROC_curve,
         "tp": tp,
         "tn": tn,
@@ -74,8 +80,8 @@ def compute_metric(datanpGT, datanpPRED, target_names):
         "fn": fn,
         "micro-Precision": mPrecision,
         "micro-Sensitivity": mRecall,
-        "micro-Specificity": sum(tn) / sum(fp + tn),
-        "micro-F1": 2 * mPrecision * mRecall / (mPrecision + mRecall),
+        "micro-Specificity": micro_Specificity,
+        "micro-F1": micro_F1,
     }
 
     return output

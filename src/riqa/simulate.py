@@ -20,6 +20,7 @@ is the shared source of truth.
 import argparse
 import copy
 import json
+import time
 from collections import OrderedDict
 from dataclasses import fields, replace
 
@@ -375,6 +376,7 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
 
     history = []
     for rnd in range(rounds):
+        round_start = time.perf_counter()
         base = _snapshot(global_model)
         updates = []
         for cid, client in enumerate(clients):
@@ -397,6 +399,7 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
         val_metrics = _evaluate_clients(clients, "val_loader", global_model, device, rnd + 1)
         _log_federation(val_metrics, f"round {rnd + 1} (val)", datasets)
         log_gpu_memory(f"main round {rnd + 1}")
+        print(f"[time] round {rnd + 1}: {time.perf_counter() - round_start:.0f}s", flush=True)
         history.append(val_metrics)
 
     test_metrics = _evaluate_clients(clients, "test_loader", global_model, device, rounds)
@@ -428,6 +431,7 @@ def run_scaffold_federation(cfg: RiqaConfig, client_cfgs, rounds: int, model=Non
 
     history = []
     for rnd in range(rounds):
+        round_start = time.perf_counter()
         base = _snapshot(global_model)
         updates = []
         dc_sum = {n: torch.zeros_like(t) for n, t in c.items()}
@@ -466,6 +470,7 @@ def run_scaffold_federation(cfg: RiqaConfig, client_cfgs, rounds: int, model=Non
         val_metrics = _evaluate_clients(clients, "val_loader", global_model, device, rnd + 1)
         _log_federation(val_metrics, f"round {rnd + 1} (val)", datasets)
         log_gpu_memory(f"main round {rnd + 1}")
+        print(f"[time] round {rnd + 1}: {time.perf_counter() - round_start:.0f}s", flush=True)
         history.append(val_metrics)
 
     test_metrics = _evaluate_clients(clients, "test_loader", global_model, device, rounds)
