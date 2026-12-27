@@ -58,6 +58,21 @@ def configure_miopen(tag: str) -> None:
     os.environ["MIOPEN_CUSTOM_CACHE_DIR"] = path
 
 
+def log_gpu_memory(tag: str) -> None:
+    """Print this process's peak allocation and the current device's free/total VRAM.
+
+    Keyed by ``tag`` (e.g. the DDP rank or "main") so the per-GCD headroom is visible
+    in the run log without rocm-smi. No-op without a GPU; call it after a round, then
+    ``torch.cuda.reset_peak_memory_stats()`` to scope the peak to the next round.
+    """
+    if not torch.cuda.is_available():
+        return
+    gb = 1024 ** 3
+    peak = torch.cuda.max_memory_allocated() / gb
+    free, total = (v / gb for v in torch.cuda.mem_get_info())
+    print(f"[vram] {tag}: peak={peak:.1f} GB | free={free:.1f}/{total:.1f} GB", flush=True)
+
+
 def find_free_port() -> int:
     s = socket.socket()
     s.bind(("", 0))

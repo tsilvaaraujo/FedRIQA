@@ -18,7 +18,7 @@ from . import distributed as D
 from . import transforms as T
 from .config import RiqaConfig
 from .data import iid_partition, load_deepdrid, load_mshf, load_split
-from .engine import evaluate, evaluate_attr, evaluate_fidelity, train_one_epoch, train_one_epoch_attr
+from .engine import evaluate, evaluate_attr, evaluate_fidelity, set_amp, train_one_epoch, train_one_epoch_attr
 from .metric import compute_metric
 from .model import dense121_mcs, dense121_mcs_attr
 from .repro import seed_worker, seeded_generator
@@ -149,6 +149,7 @@ def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proxima
     state_dict plus reduced loss on rank 0.
     """
     device = D.local_device()
+    set_amp(cfg.amp)  # the spawned process starts in full precision
     model = dense121_mcs(n_class=cfg.n_classes, pretrained=False).to(device)
     set_params(model, global_state)
     global_params = (
@@ -177,6 +178,7 @@ def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proxima
         )
     last_loss = D.reduce_mean(last_loss, device)
     if rank == 0:
+        D.log_gpu_memory(f"eyeq ddp rank{rank}")
         state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
         return {"state_dict": state, "train_loss": last_loss}
     return None

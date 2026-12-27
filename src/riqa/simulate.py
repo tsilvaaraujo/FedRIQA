@@ -33,7 +33,7 @@ from . import explain
 from . import federated as fed
 from . import transforms as T
 from .aggregate import ServerOptimizer, aggregate_delta, fedavg, fednova, trained_param_mask
-from .distributed import configure_miopen
+from .distributed import configure_miopen, log_gpu_memory
 from .config import RiqaConfig
 from .data import iid_partition, load_split, train_val_split
 from .repro import seed_everything, seed_worker, seeded_generator, write_run_record
@@ -175,6 +175,7 @@ def make_aggregator(algo: str, cfg: RiqaConfig):
 def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0, aggregator=None):
     """Run ``rounds`` of federated training; returns the final-round metrics."""
     seed_everything(cfg.seed)
+    engine.set_amp(cfg.amp)
     if aggregator is None:
         aggregator = lambda updates, base: fedavg(updates, base)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -236,6 +237,7 @@ def run_scaffold(cfg: RiqaConfig, num_clients: int, rounds: int):
     deltas. Control variates live on CPU (one per client) to keep GPU memory free.
     """
     seed_everything(cfg.seed)
+    engine.set_amp(cfg.amp)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     attr = _is_attr(cfg)
@@ -360,6 +362,7 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
     backbone over all. Returns the final-round metrics, keyed by dataset.
     """
     seed_everything(cfg.seed)
+    engine.set_amp(cfg.amp)
     if aggregator is None:
         aggregator = lambda updates, base: fedavg(updates, base)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -393,6 +396,7 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
 
         val_metrics = _evaluate_clients(clients, "val_loader", global_model, device, rnd + 1)
         _log_federation(val_metrics, f"round {rnd + 1} (val)", datasets)
+        log_gpu_memory(f"main round {rnd + 1}")
         history.append(val_metrics)
 
     test_metrics = _evaluate_clients(clients, "test_loader", global_model, device, rounds)
@@ -410,6 +414,7 @@ def run_scaffold_federation(cfg: RiqaConfig, client_cfgs, rounds: int, model=Non
     head gets no correction and stays out of the aggregation.
     """
     seed_everything(cfg.seed)
+    engine.set_amp(cfg.amp)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     global_model = (model if model is not None else fed.build_model_attr(cfg)).to(device)
@@ -460,6 +465,7 @@ def run_scaffold_federation(cfg: RiqaConfig, client_cfgs, rounds: int, model=Non
 
         val_metrics = _evaluate_clients(clients, "val_loader", global_model, device, rnd + 1)
         _log_federation(val_metrics, f"round {rnd + 1} (val)", datasets)
+        log_gpu_memory(f"main round {rnd + 1}")
         history.append(val_metrics)
 
     test_metrics = _evaluate_clients(clients, "test_loader", global_model, device, rounds)
@@ -520,6 +526,8 @@ def parse_args(argv=None):
     p.add_argument("--test-images-dir", default=None)
     p.add_argument("--val-frac", type=float, default=RiqaConfig.val_frac,
                    help="fraction of each client's training data held out for per-round validation")
+    p.add_argument("--amp", dest="amp", action="store_true",
+                   help="enable bf16 autocast over the forward passes (GPU only)")
     p.add_argument("--record", default=None, help="write a JSON run record to this path")
     return p.parse_args(argv)
 
@@ -530,7 +538,7 @@ def main(argv=None):
     cfg = RiqaConfig(
         dataset=args.dataset, pretrained=args.pretrained, lr=args.lr,
         batch_size=args.batch_size, local_epochs=args.local_epochs, seed=args.seed,
-        num_gpus=args.num_gpus, val_frac=args.val_frac,
+        num_gpus=args.num_gpus, val_frac=args.val_frac, amp=args.amp,
         server_lr=args.server_lr, server_momentum=args.server_momentum,
         server_beta1=args.server_beta1, server_beta2=args.server_beta2, server_tau=args.server_tau,
         train_csv=args.train_csv, test_csv=args.test_csv,
