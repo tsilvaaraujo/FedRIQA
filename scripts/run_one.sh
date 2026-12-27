@@ -39,7 +39,8 @@ algo_extra() {
 }
 
 if [[ "${task}" == "federation" ]]; then
-    tag="fed_${algo}_r${rounds}_s${seed}"
+    tag="fed_${algo}_r${rounds}_b${BATCH_SIZE}_lr${LR}_le${LOCAL_EPOCHS}_s${seed}"
+    [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
     [[ "${ABLATION}" == "none" ]] || tag="${tag}_${ABLATION//-/}"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
@@ -50,7 +51,8 @@ if [[ "${task}" == "federation" ]]; then
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
         ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
-    tag="${dataset}_${algo}_c${clients}_r${rounds}_s${seed}"
+    tag="${dataset}_${algo}_c${clients}_r${rounds}_b${BATCH_SIZE}_lr${LR}_le${LOCAL_EPOCHS}_s${seed}"
+    [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
     cmd=("${CONTAINER_CMD}" run \
@@ -60,7 +62,8 @@ elif [[ "${task}" == "simulate" ]]; then
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
         ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 else
-    tag="central_${dataset}_s${seed}"
+    tag="central_${dataset}_b${BATCH_SIZE}_lr${LR}_s${seed}"
+    [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
     outdir="${RESULTS_DIR}/${tag}"
     cmd=("${CONTAINER_CMD}" run \
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
