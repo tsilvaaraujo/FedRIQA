@@ -19,13 +19,13 @@ Usage: submit.sh [options]
   --throttle N            max array tasks at once, Slurm only (default 4)
   --from N                skip the first N runs
   --limit K               submit at most K runs
-  --regen                 regenerate job_list.txt first
+  --reuse                 reuse the existing job_list.txt instead of regenerating
   --dry-run               print the plan and commands without submitting
   -h, --help              show this help
 EOF
 }
 
-ARRAY_MODE=1; THROTTLE=4; FROM=0; LIMIT=0; REGEN=0; DRY_RUN=0
+ARRAY_MODE=1; THROTTLE=4; FROM=0; LIMIT=0; REUSE=0; DRY_RUN=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --scheduler) export SCHEDULER="$2"; shift 2 ;;
@@ -40,7 +40,7 @@ while [[ $# -gt 0 ]]; do
         --throttle)  THROTTLE="$2"; shift 2 ;;
         --from)      FROM="$2"; shift 2 ;;
         --limit)     LIMIT="$2"; shift 2 ;;
-        --regen)     REGEN=1; shift ;;
+        --reuse)     REUSE=1; shift ;;
         --dry-run)   DRY_RUN=1; shift ;;
         -h|--help)   usage; exit 0 ;;
         *) echo "unknown flag: $1" >&2; usage >&2; exit 2 ;;
@@ -56,10 +56,12 @@ JOB_FILE="${SCRIPTS_DIR}/job_list.txt"
 LOG_DIR="${SCRIPTS_DIR}/logs"
 mkdir -p "${LOG_DIR}"
 
-if [[ "${REGEN}" == "1" || ! -s "${JOB_FILE}" ]]; then
+# Regenerate by default so a changed ALGOS/SEEDS/ROUNDS always takes effect; the
+# list is a pure, cheap function of experiments.conf. --reuse keeps an existing one.
+if [[ "${REUSE}" != "1" || ! -s "${JOB_FILE}" ]]; then
     bash "${SCRIPTS_DIR}/generate_job_list.sh"
 fi
-[[ -s "${JOB_FILE}" ]] || { echo "ERROR: ${JOB_FILE} is empty (run with --regen)." >&2; exit 1; }
+[[ -s "${JOB_FILE}" ]] || { echo "ERROR: ${JOB_FILE} is empty." >&2; exit 1; }
 
 total=$(wc -l < "${JOB_FILE}" | tr -d ' ')
 read -r START END < <(selected_range "${total}" "${FROM}" "${LIMIT}")
