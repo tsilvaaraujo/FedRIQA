@@ -9,8 +9,7 @@ aggregates over everyone. The weight policy is a seam; only ``proportional``
 - ``fedavg`` is the masked weighted average.
 - ``aggregate_delta`` + :class:`ServerOptimizer` are the FedOpt family (Reddi et
   al., 2021): a masked pseudo-gradient fed to a server-side update rule, giving
-  FedAvgM and the adaptive FedAdam / FedYogi / FedAdagrad.
-- ``fednova`` normalises each client by its local step count (Wang et al., 2020).
+  FedAvgM and the adaptive FedAdam.
 
 Both ``riqa.simulate`` and the enerfl-benchmarking server call these, so the two
 never diverge.
@@ -107,12 +106,12 @@ class ServerOptimizer:
     """A FedOpt server-side update rule over a masked pseudo-gradient.
 
     ``avg`` with ``lr=1`` recovers FedAvg (``base + delta``); ``momentum`` is
-    FedAvgM; ``adam`` / ``yogi`` / ``adagrad`` are the adaptive rules of Reddi et
-    al. (2021). First/second-moment state persists across rounds. Adaptive methods
-    usually want a smaller ``lr`` than the ``avg`` / ``momentum`` default of 1.
+    FedAvgM; ``adam`` is the adaptive rule of Reddi et al. (2021).
+    First/second-moment state persists across rounds. The adaptive method usually
+    wants a smaller ``lr`` than the ``avg`` / ``momentum`` default of 1.
     """
 
-    METHODS = ("avg", "momentum", "adam", "yogi", "adagrad")
+    METHODS = ("avg", "momentum", "adam")
 
     def __init__(self, method="avg", lr=1.0, momentum=0.9, beta1=0.9, beta2=0.99, tau=1e-3):
         if method not in self.METHODS:
@@ -149,43 +148,9 @@ class ServerOptimizer:
                 m = self.beta1 * self._m.get(key, torch.zeros_like(d)) + (1 - self.beta1) * d
                 prev_v = self._v.get(key, torch.zeros_like(d))
                 sq = d * d
-                if self.method == "adam":
-                    v = self.beta2 * prev_v + (1 - self.beta2) * sq
-                elif self.method == "yogi":
-                    v = prev_v - (1 - self.beta2) * sq * torch.sign(prev_v - sq)
-                else:  # adagrad
-                    v = prev_v + sq
+                v = self.beta2 * prev_v + (1 - self.beta2) * sq
                 self._m[key] = m
                 self._v[key] = v
                 new = w64 + self.lr * m / (v.sqrt() + self.tau)
             out[key] = new.to(w.dtype)
         return out
-
-
-def fednova(
-    updates: List[dict],
-    base_params: "OrderedDict[str, torch.Tensor]",
-    policy: str = "proportional",
-) -> "OrderedDict[str, torch.Tensor]":
-    """FedNova aggregation: normalise each client delta by its local step count.
-
-    Corrects the objective inconsistency when clients run different numbers of
-    local steps (e.g. because their shards differ in size). Each update needs a
-    positive ``num_steps``; reduces to :func:`fedavg` when all step counts match.
-    """
-    out: "OrderedDict[str, torch.Tensor]" = OrderedDict()
-    for key, base in base_params.items():
-        contributors = _contributors(updates, key, policy) if base.is_floating_point() else []
-        contributors = [(u, w) for u, w in contributors if u.get("num_steps", 0) > 0]
-        if not contributors:
-            out[key] = base.clone()
-            continue
-        total = sum(w for _, w in contributors)
-        tau_eff = sum((w / total) * u["num_steps"] for u, w in contributors)
-        base64 = base.to(torch.float64)
-        acc = torch.zeros_like(base64)
-        for u, w in contributors:
-            d = _as_tensor(u["params"][key], base).to(torch.float64) - base64
-            acc += (w / total) * d / u["num_steps"]
-        out[key] = (base64 + tau_eff * acc).to(base.dtype)
-    return out

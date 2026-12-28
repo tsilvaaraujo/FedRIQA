@@ -72,7 +72,7 @@ under `RESULTS_DIR`, pinning the metrics to the seed, backend and config.
 Edit `conf/experiments.conf` (every value is also overridable from the environment):
 
 - `TASKS` `federation` (the headline), `simulate` and/or `central`
-- `ALGOS` any of `fedavg fedprox fedavgm fedadam fedyogi fedadagrad fednova scaffold`
+- `ALGOS` any of `fedavg fedprox fedavgm fedadam`
 - `SEEDS`, `ROUNDS`
 
 The **federation** task is the heterogeneous experiment: the datasets are the

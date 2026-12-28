@@ -284,29 +284,3 @@ def attr_batch_loss(present: Sequence[str], attr_criterion=None):
         attr_out = {name: value.float() for name, value in attr_out.items()}
         return masked_attribute_loss(attr_out, targets, present, attr_criterion)
     return loss_fn
-
-
-def _apply_control_correction(model, c: Dict[str, torch.Tensor], c_i: Dict[str, torch.Tensor]) -> None:
-    for name, p in model.named_parameters():
-        if p.grad is not None:
-            p.grad += (c[name] - c_i[name]).to(p.grad.device)
-
-
-def train_one_epoch_scaffold(model, loader, optimizer, device, c, c_i, batch_loss, max_grad_norm: float = 0.0) -> int:
-    """One SCAFFOLD epoch; returns the number of local steps.
-
-    Each gradient is corrected by the control variates ``(c - c_i)`` before the
-    step, countering client drift. The correction only reaches parameters that got
-    a gradient, so an attribute client still leaves the heads it does not train.
-    """
-    model.train()
-    steps = 0
-    for batch in loader:
-        optimizer.zero_grad()
-        loss = batch_loss(model, batch, device)
-        loss.backward()
-        _apply_control_correction(model, c, c_i)
-        _clip_grads(model, max_grad_norm)
-        optimizer.step()
-        steps += 1
-    return steps

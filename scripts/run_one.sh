@@ -34,7 +34,7 @@ amp=()
 algo_extra() {
     case "${algo}" in
         fedprox) echo "--proximal-mu ${PROXIMAL_MU}" ;;
-        fedadam|fedyogi|fedadagrad) echo "--server-lr ${ADAPTIVE_SERVER_LR}" ;;
+        fedadam) echo "--server-lr ${ADAPTIVE_SERVER_LR}" ;;
     esac
 }
 
