@@ -87,6 +87,27 @@ def _two_client_updates():
     return base, updates
 
 
+def test_unmasked_averages_every_head_over_every_client():
+    base = OrderedDict(head_a=torch.zeros(1))
+    a = {"params": {"head_a": torch.tensor([5.0])}, "num_examples": 1, "mask": {"head_a": True}}
+    b = {"params": {"head_a": torch.tensor([9.0])}, "num_examples": 1, "mask": {"head_a": False}}
+    assert torch.allclose(fedavg([a, b], base)["head_a"], torch.tensor([5.0]))               # masked: only a
+    assert torch.allclose(fedavg([a, b], base, masked=False)["head_a"], torch.tensor([7.0]))  # unmasked: both
+
+
+def test_domain_balanced_equalises_datasets():
+    base = OrderedDict(w=torch.zeros(1))
+    updates = [
+        {"params": {"w": torch.tensor([1.0])}, "num_examples": 100, "domain": "A", "mask": None},
+        {"params": {"w": torch.tensor([1.0])}, "num_examples": 100, "domain": "A", "mask": None},
+        {"params": {"w": torch.tensor([4.0])}, "num_examples": 400, "domain": "B", "mask": None},
+    ]
+    # proportional: big domain B dominates -> (200*1 + 400*4)/600 = 3.0
+    assert torch.allclose(fedavg(updates, base, policy="proportional")["w"], torch.tensor([3.0]))
+    # domain_balanced: A and B weigh equally -> (1.0 + 4.0)/2 = 2.5
+    assert torch.allclose(fedavg(updates, base, policy="domain_balanced")["w"], torch.tensor([2.5]))
+
+
 def test_aggregate_delta_is_fedavg_minus_base():
     base, updates = _two_client_updates()
     delta = aggregate_delta(updates, base)

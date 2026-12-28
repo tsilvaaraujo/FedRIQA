@@ -152,8 +152,10 @@ backend and torch build so AMD and NVIDIA results stay distinguishable.
 
 ### Aggregation methods (`--algo`)
 
-All are *masked*: a parameter is combined only over the clients that trained it,
-so the general head and each attribute head aggregate over just their annotators.
+By default all are *masked*: a parameter is combined only over the clients that
+trained it, so the general head and each attribute head aggregate over just their
+annotators. `--ablation unmasked` averages every head over every client instead,
+the baseline that masking is measured against.
 
 | `--algo` | What it changes | Notes |
 |---|---|---|
@@ -165,8 +167,9 @@ so the general head and each attribute head aggregate over just their annotators
 The server optimisers share one weighted pseudo-gradient (`aggregate_delta`) and a
 `ServerOptimizer` update rule, tuned with `--server-lr` / `--server-momentum` /
 `--server-beta1` / `--server-beta2` / `--server-tau` (the adaptive method usually
-wants a smaller `--server-lr` than the default of 1). The weight is sample
-proportional today; a domain-balanced policy is the planned ablation.
+wants a smaller `--server-lr` than the default of 1). `--weighting` picks the client
+weight: `proportional` (sample count, the default) or `domain-balanced` (each dataset
+weighs equally regardless of its size).
 
 ### Multi-dataset federation (`--federation`)
 
@@ -214,6 +217,10 @@ alone, the baseline for the attribute ablation: run the same federation with and
 without it and compare `EyeQ/usable_f1`. The attribute sites carry only attribute
 supervision, so the gain the full federation shows over this arm is attributable to
 the attribute mechanism.
+
+`--ablation unmasked` keeps every client but drops the masking, averaging each head
+over all clients (including those that never annotate it). Comparing it against the
+masked default isolates the effect of masked aggregation.
 
 ## Federated use (enerfl-benchmarking)
 

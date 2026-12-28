@@ -1,10 +1,12 @@
 """Server-side aggregation for federated RIQA (one source of truth).
 
-Every rule here is *masked*: a parameter is combined only over the clients that
-actually trained it (``trained_param_mask``), so EyeQ's general head and each
+By default every rule is *masked*: a parameter is combined only over the clients
+that actually trained it (``trained_param_mask``), so EyeQ's general head and each
 attribute head aggregate over just their annotators while the shared backbone
-aggregates over everyone. The weight policy is a seam; only ``proportional``
-(FedAvg's ``n_k`` weighting) ships today.
+aggregates over everyone. ``masked=False`` is the ablation that averages every head
+over every client. The weight ``policy`` is ``proportional`` (FedAvg's ``n_k``) or
+``domain_balanced`` (each client's dataset gets equal weight, so a large dataset
+does not dominate a small one).
 
 - ``fedavg`` is the masked weighted average.
 - ``aggregate_delta`` + :class:`ServerOptimizer` are the FedOpt family (Reddi et
@@ -14,12 +16,12 @@ aggregates over everyone. The weight policy is a seam; only ``proportional``
 Both ``riqa.simulate`` and the enerfl-benchmarking server call these, so the two
 never diverge.
 """
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from typing import Dict, List, Optional
 
 import torch
 
-WEIGHT_POLICIES = ("proportional",)
+WEIGHT_POLICIES = ("proportional", "domain_balanced")
 
 
 def trained_param_mask(model) -> Dict[str, bool]:
@@ -32,9 +34,22 @@ def trained_param_mask(model) -> Dict[str, bool]:
     return {name: p.grad is not None for name, p in model.named_parameters()}
 
 
-def _client_weight(update: dict, policy: str) -> float:
+def _weights(updates: List[dict], policy: str) -> List[float]:
+    """Weight each update under ``policy``; ``fedavg`` renormalises over the total.
+
+    ``proportional`` is each client's ``num_examples``. ``domain_balanced`` divides
+    that by the samples its ``domain`` contributes, so after renormalisation every
+    domain carries equal weight regardless of its size.
+    """
+    sizes = [float(u.get("num_examples", 0)) for u in updates]
     if policy == "proportional":
-        return float(update.get("num_examples", 0))
+        return sizes
+    if policy == "domain_balanced":
+        per_domain: Dict[object, float] = defaultdict(float)
+        for u, n in zip(updates, sizes):
+            per_domain[u.get("domain")] += n
+        return [n / per_domain[u.get("domain")] if per_domain[u.get("domain")] > 0 else 0.0
+                for u, n in zip(updates, sizes)]
     raise ValueError(f"unknown weight policy {policy!r}; known: {WEIGHT_POLICIES}")
 
 
@@ -47,16 +62,18 @@ def fedavg(
     updates: List[dict],
     base_params: "OrderedDict[str, torch.Tensor]",
     policy: str = "proportional",
+    masked: bool = True,
 ) -> "OrderedDict[str, torch.Tensor]":
     """Masked weighted average of client ``params`` onto ``base_params``.
 
-    Each update is ``{"params": state_dict, "num_examples": int, "mask":
-    {name: bool} | None}``. A key no client trained keeps its ``base_params``
+    Each update is ``{"params": state_dict, "num_examples": int, "domain": str,
+    "mask": {name: bool} | None}``. A key no client trained keeps its ``base_params``
     value; non-floating buffers (e.g. BN ``num_batches_tracked``) keep theirs too.
+    ``masked=False`` averages every key over every client.
     """
     out: "OrderedDict[str, torch.Tensor]" = OrderedDict()
     for key, base in base_params.items():
-        contributors = _contributors(updates, key, policy) if base.is_floating_point() else []
+        contributors = _contributors(updates, key, policy, masked) if base.is_floating_point() else []
         if not contributors:
             out[key] = base.clone()
             continue
@@ -68,28 +85,29 @@ def fedavg(
     return out
 
 
-def _contributors(updates: List[dict], key: str, policy: str):
+def _contributors(updates: List[dict], key: str, policy: str, masked: bool = True):
     found = [
-        (u, _client_weight(u, policy))
-        for u in updates
-        if (u.get("mask") is None or u["mask"].get(key, True))
+        u for u in updates
+        if not masked or u.get("mask") is None or u["mask"].get(key, True)
     ]
-    return [(u, w) for u, w in found if w > 0]
+    weights = _weights(found, policy)
+    return [(u, w) for u, w in zip(found, weights) if w > 0]
 
 
 def aggregate_delta(
     updates: List[dict],
     base_params: "OrderedDict[str, torch.Tensor]",
     policy: str = "proportional",
+    masked: bool = True,
 ) -> "OrderedDict[str, torch.Tensor]":
     """Masked weighted mean of each client's ``params - base`` (the pseudo-gradient).
 
-    Same masking as :func:`fedavg`; a key no client trained gets a zero delta, so
-    a :class:`ServerOptimizer` leaves it untouched.
+    Same masking and weighting as :func:`fedavg`; a key no client trained gets a
+    zero delta, so a :class:`ServerOptimizer` leaves it untouched.
     """
     delta: "OrderedDict[str, torch.Tensor]" = OrderedDict()
     for key, base in base_params.items():
-        contributors = _contributors(updates, key, policy) if base.is_floating_point() else []
+        contributors = _contributors(updates, key, policy, masked) if base.is_floating_point() else []
         if not contributors:
             delta[key] = torch.zeros_like(base)
             continue
