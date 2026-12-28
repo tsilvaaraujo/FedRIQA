@@ -115,6 +115,12 @@ It queries `sacct` (ConsumedEnergy, from the AcctGatherEnergy plugin, backed by 
 Cray PM counters on Frontier), joins it with `job_list.txt` by array task index, and
 writes `RESULTS_DIR/energy_<jobid>.csv` with `energy_j`, `energy_kwh` and `avg_w` per
 run. `submit.sh` prints the exact command on submit. Wait until the jobs complete:
-Slurm only finalises a step's energy when it ends. The figure is node level (the whole
-node, not only the GPUs); use the `enerfl.energy` backends if you need per-GPU
-attribution.
+Slurm only finalises a step's energy when it ends. This figure is node level (the whole
+node, not only the GPUs).
+
+Each run also measures its own energy in process, written into the run record under
+`energy` (`joules_by_domain` with `node` and, where the AMD/NVIDIA bindings are present,
+`gpu`, plus `joules_per_device`). This comes from the `enerfl.energy` backends in the
+`external/enerfl` submodule (`git submodule update --init`); `node` is the Cray PM
+counters, so it cross-checks the `sacct` figure, and `gpu` adds per-device attribution.
+It no-ops with no change to the run when no backend is available.

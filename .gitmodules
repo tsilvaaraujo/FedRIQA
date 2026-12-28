@@ -1,0 +1,3 @@
+[submodule "external/enerfl"]
+	path = external/enerfl
+	url = https://github.com/tsilvaaraujo/enerfl
