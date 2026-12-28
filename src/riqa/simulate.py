@@ -20,6 +20,7 @@ is the shared source of truth.
 import argparse
 import copy
 import json
+import os
 import time
 from collections import OrderedDict
 from dataclasses import fields, replace
@@ -36,6 +37,7 @@ from . import transforms as T
 from .aggregate import ServerOptimizer, aggregate_delta, fedavg, trained_param_mask
 from .distributed import configure_miopen, log_gpu_memory
 from .config import RiqaConfig
+from .energy import measure_energy
 from .data import iid_partition, load_split, train_val_split
 from .repro import seed_everything, seed_worker, seeded_generator, write_run_record
 from .taxonomy import attributes_for
@@ -396,25 +398,29 @@ def main(argv=None):
         train_csv=args.train_csv, test_csv=args.test_csv,
         train_images_dir=args.train_images_dir, test_images_dir=args.test_images_dir,
     )
-    if args.federation:
-        client_cfgs = load_federation(args.federation, cfg)
-        if args.ablation == "no-attr":
-            client_cfgs = drop_attribute_clients(client_cfgs)
-            if not client_cfgs:
-                raise SystemExit("--ablation no-attr left no general client in the federation")
-        proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
-        aggregator = make_aggregator(args.algo, cfg)
-        metrics, history = run_federation(cfg, client_cfgs, rounds=args.rounds,
-                                          proximal_mu=proximal_mu, aggregator=aggregator)
-        extra = {"algo": args.algo, "datasets": [c.dataset for c in client_cfgs],
-                 "ablation": args.ablation}
-    else:
-        proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
-        aggregator = make_aggregator(args.algo, cfg)
-        metrics, history = run(cfg, num_clients=args.clients, rounds=args.rounds,
-                               proximal_mu=proximal_mu, aggregator=aggregator)
-        extra = {"algo": args.algo, "clients": args.clients}
+    energy_dir = os.path.splitext(args.record)[0] + "_energy" if args.record else "."
+    with measure_energy(energy_dir) as energy_result:
+        if args.federation:
+            client_cfgs = load_federation(args.federation, cfg)
+            if args.ablation == "no-attr":
+                client_cfgs = drop_attribute_clients(client_cfgs)
+                if not client_cfgs:
+                    raise SystemExit("--ablation no-attr left no general client in the federation")
+            proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
+            aggregator = make_aggregator(args.algo, cfg)
+            metrics, history = run_federation(cfg, client_cfgs, rounds=args.rounds,
+                                              proximal_mu=proximal_mu, aggregator=aggregator)
+            extra = {"algo": args.algo, "datasets": [c.dataset for c in client_cfgs],
+                     "ablation": args.ablation}
+        else:
+            proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
+            aggregator = make_aggregator(args.algo, cfg)
+            metrics, history = run(cfg, num_clients=args.clients, rounds=args.rounds,
+                                   proximal_mu=proximal_mu, aggregator=aggregator)
+            extra = {"algo": args.algo, "clients": args.clients}
     extra["val_history"] = history
+    if energy_result:
+        extra["energy"] = energy_result
     if args.record:
         write_run_record(args.record, cfg, metrics, extra=extra)
     table = explain.format_attribute_table(metrics)
