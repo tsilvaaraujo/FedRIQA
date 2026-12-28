@@ -162,18 +162,3 @@ def test_grad_clipping_keeps_training_finite_under_large_lr():
                     torch.nn.BCELoss(), cfg.loss_w, "cpu", max_grad_norm=1.0)
 
     assert all(torch.isfinite(p).all() for p in model.parameters())
-
-
-def test_scaffold_federation_runs_and_masks(eyeq_dir, deepdrid_dir):
-    base, clients = _federation(eyeq_dir, deepdrid_dir)
-    seed_everything(base.seed)
-    model = F.build_model_attr(base)
-    focus0 = model.attr_heads["focus"][0].weight.detach().clone()
-    clarity0 = model.attr_heads["clarity"][0].weight.detach().clone()
-
-    metrics, _ = simulate.run_scaffold_federation(base, clients, rounds=1, model=model)
-
-    assert "EyeQ/accuracy" in metrics and "DeepDRiD/attr/macro_f1" in metrics
-    # the control-variate correction only touches params with a gradient, so masking holds
-    assert torch.equal(model.attr_heads["focus"][0].weight, focus0)
-    assert not torch.equal(model.attr_heads["clarity"][0].weight, clarity0)

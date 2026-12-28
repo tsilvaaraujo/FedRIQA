@@ -45,7 +45,7 @@ class RiqaConfig:
     # --- federated: local work per round ---
     local_epochs: int = 1
 
-    # --- federated aggregation (server-side: FedOpt / FedNova) ---
+    # --- federated aggregation (server-side: FedOpt) ---
     server_lr: float = 1.0          # 1 for avg / momentum; smaller for adaptive
     server_momentum: float = 0.9
     server_beta1: float = 0.9

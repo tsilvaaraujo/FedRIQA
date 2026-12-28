@@ -7,7 +7,6 @@ from riqa.aggregate import (
     ServerOptimizer,
     aggregate_delta,
     fedavg,
-    fednova,
     trained_param_mask,
 )
 
@@ -118,18 +117,3 @@ def test_server_adam_steps_toward_delta_and_keeps_state():
     # m=0.1, v=0.01 -> 0.1 * 0.1/(0.1+0.001) ~ 0.099
     assert 0.09 < out["w"].item() < 0.11
     assert "w" in opt._m and "w" in opt._v
-
-
-def test_fednova_equal_steps_equals_fedavg():
-    base, updates = _two_client_updates()  # both num_steps = 5
-    assert torch.allclose(fednova(updates, base)["w"], fedavg(updates, base)["w"])
-
-
-def test_fednova_accounts_for_unequal_local_steps():
-    base = OrderedDict(w=torch.tensor([0.0]))
-    updates = [
-        {"params": {"w": torch.tensor([1.0])}, "num_examples": 1, "num_steps": 1, "mask": None},
-        {"params": {"w": torch.tensor([1.0])}, "num_examples": 1, "num_steps": 10, "mask": None},
-    ]
-    # tau_eff = 0.5*1 + 0.5*10 = 5.5; acc = 0.5*1/1 + 0.5*1/10 = 0.55; out = 5.5*0.55
-    assert torch.allclose(fednova(updates, base)["w"], torch.tensor([3.025]))

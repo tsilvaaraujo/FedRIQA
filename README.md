@@ -4,9 +4,9 @@ Reproduction of the **MCF-Net** fundus quality model (three DenseNet-121 branche
 over RGB/HSV/LAB, fused to a Good/Usable/Reject decision) packaged for two uses:
 
 1. **Centralised training** (`riqa.train`) — also the *central ceiling* baseline.
-2. **Federated training** (`riqa.simulate`) — FedAvg, FedProx, FedAvgM, the
-   adaptive FedAdam / FedYogi / FedAdagrad, FedNova and SCAFFOLD over IID clients
-   in a single process, reproducible from this repository alone (no Flower needed).
+2. **Federated training** (`riqa.simulate`) — FedAvg, FedProx, FedAvgM and the
+   adaptive FedAdam over IID clients in a single process, reproducible from this
+   repository alone (no Flower needed).
 
 The same federated adapters also attach as a git **submodule** to
 [`enerfl-benchmarking`](../enerfl-benchmarking), which adds EnerFL energy
@@ -160,17 +160,13 @@ so the general head and each attribute head aggregate over just their annotators
 | `fedavg` | — | weighted mean (`n_k`), the baseline |
 | `fedprox` | local objective | adds the proximal term `--proximal-mu` (heterogeneity) |
 | `fedavgm` | server update | momentum on the aggregated pseudo-gradient |
-| `fedadam`, `fedyogi`, `fedadagrad` | server update | adaptive server optimisers (Reddi et al., 2021) |
-| `fednova` | aggregation | normalises each client by its local step count (Wang et al., 2020) |
-| `scaffold` | local gradient | control variates correct client drift (Karimireddy et al., 2020) |
+| `fedadam` | server update | adaptive server optimiser (Reddi et al., 2021) |
 
 The server optimisers share one weighted pseudo-gradient (`aggregate_delta`) and a
 `ServerOptimizer` update rule, tuned with `--server-lr` / `--server-momentum` /
-`--server-beta1` / `--server-beta2` / `--server-tau` (adaptive methods usually
-want a smaller `--server-lr` than the default of 1). SCAFFOLD instead keeps a
-control variate per client (extra state, held on CPU) and corrects every local
-step. The weight is sample proportional today; a domain-balanced policy is the
-planned ablation.
+`--server-beta1` / `--server-beta2` / `--server-tau` (the adaptive method usually
+wants a smaller `--server-lr` than the default of 1). The weight is sample
+proportional today; a domain-balanced policy is the planned ablation.
 
 ### Multi-dataset federation (`--federation`)
 
@@ -210,9 +206,8 @@ these; `riqa.explain.format_attribute_table` renders the same table from a run
 record. The general (EyeQ) client also reports decision-explanation fidelity
 (`EyeQ/fidelity/reject_coverage`, the fraction of rejected images where an attribute
 head flags a problem, and `EyeQ/fidelity/good_silence`, the fraction of Good images
-with none flagged). `--clients` and `--dataset` are ignored in this mode. Every aggregator works
-here, SCAFFOLD included (each client corrects its gradients with the control
-variates and uses its own general or attribute loss).
+with none flagged). `--clients` and `--dataset` are ignored in this mode. Every
+aggregator works here.
 
 `--ablation no-attr` drops the attribute clients and trains the general head
 alone, the baseline for the attribute ablation: run the same federation with and
