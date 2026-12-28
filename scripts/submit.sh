@@ -101,10 +101,12 @@ if [[ "${ARRAY_MODE}" == "1" ]]; then
     job_id="$(backend_submit_array)"
     [[ -n "${job_id}" ]] || { echo "ERROR: array submit failed." >&2; exit 1; }
     echo "Submitted array -> ${job_id}"
+    echo "When it finishes: bash '${SCRIPTS_DIR}/collect_energy.sh' ${job_id}"
     exit 0
 fi
 
 submitted=0
+job_ids=""
 for idx in $(seq "${START}" "${END}"); do
     B_TAG="${JOB_NAME}-run${idx}"
     B_CMD="bash '${SCRIPTS_DIR}/array_task.sh' ${idx}"
@@ -117,5 +119,7 @@ for idx in $(seq "${START}" "${END}"); do
     [[ -n "${job_id}" ]] || { echo "ERROR: submit failed for run ${idx}." >&2; exit 1; }
     echo "-- run ${idx}: $(sed -n "${idx}p" "${JOB_FILE}") -> ${job_id}"
     submitted=$((submitted + 1))
+    job_ids="${job_ids} ${job_id}"
 done
 echo "${submitted} run(s) submitted."
+[[ -n "${job_ids}" ]] && echo "When they finish: bash '${SCRIPTS_DIR}/collect_energy.sh'${job_ids}"
