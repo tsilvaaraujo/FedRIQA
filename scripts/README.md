@@ -102,3 +102,19 @@ single-dataset baselines and use `DATASETS` / `CLIENTS`. `fedprox` gets
   resources free up, so bound them by how many nodes the reservation holds.
 - A simulation uses one GPU (it is single process). With several GPUs per node, run
   more array tasks than nodes to fill them, or bind one GPU per task.
+
+## Energy
+
+After a sweep has **finished**, collect its per-run energy from Slurm accounting:
+
+```
+bash collect_energy.sh JOBID [JOBID ...]
+```
+
+It queries `sacct` (ConsumedEnergy, from the AcctGatherEnergy plugin, backed by the
+Cray PM counters on Frontier), joins it with `job_list.txt` by array task index, and
+writes `RESULTS_DIR/energy_<jobid>.csv` with `energy_j`, `energy_kwh` and `avg_w` per
+run. `submit.sh` prints the exact command on submit. Wait until the jobs complete:
+Slurm only finalises a step's energy when it ends. The figure is node level (the whole
+node, not only the GPUs); use the `enerfl.energy` backends if you need per-GPU
+attribution.
