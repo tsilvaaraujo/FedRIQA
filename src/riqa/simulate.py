@@ -157,20 +157,22 @@ def _snapshot(model) -> "OrderedDict[str, torch.Tensor]":
 _SERVER_METHODS = {"fedavgm": "momentum", "fedadam": "adam"}
 
 
-def make_aggregator(algo: str, cfg: RiqaConfig):
+def make_aggregator(algo: str, cfg: RiqaConfig, policy: str = "proportional", masked: bool = True):
     """Map an ``--algo`` name to an aggregation callable ``(updates, base) -> params``.
 
     ``fedavg`` / ``fedprox`` share the masked weighted average (they differ only in
     local training); ``fedavgm`` / ``fedadam`` wrap a stateful
-    :class:`ServerOptimizer` over the masked pseudo-gradient.
+    :class:`ServerOptimizer` over the masked pseudo-gradient. ``policy`` and
+    ``masked`` select the weighting and the masked/unmasked ablation.
     """
     if algo in ("fedavg", "fedprox"):
-        return lambda updates, base: fedavg(updates, base)
+        return lambda updates, base: fedavg(updates, base, policy=policy, masked=masked)
     opt = ServerOptimizer(
         method=_SERVER_METHODS[algo], lr=cfg.server_lr, momentum=cfg.server_momentum,
         beta1=cfg.server_beta1, beta2=cfg.server_beta2, tau=cfg.server_tau,
     )
-    return lambda updates, base: opt.apply(base, aggregate_delta(updates, base))
+    return lambda updates, base: opt.apply(
+        base, aggregate_delta(updates, base, policy=policy, masked=masked))
 
 
 def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0, aggregator=None):
@@ -209,6 +211,7 @@ def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0
             updates.append({
                 "params": _snapshot(local_model),
                 "num_examples": stats["num-examples"],
+                "domain": cfg.dataset,
                 "num_steps": max(cfg.local_epochs, 1) * len(loader),
                 "mask": trained_param_mask(local_model),
                 "train_loss": stats.get("train_loss"),
@@ -309,6 +312,7 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
             updates.append({
                 "params": _snapshot(local_model),
                 "num_examples": stats["num-examples"],
+                "domain": client["cfg"].dataset,
                 "num_steps": max(client["cfg"].local_epochs, 1) * len(loader),
                 "mask": trained_param_mask(local_model),
                 "train_loss": stats.get("train_loss"),
@@ -365,8 +369,12 @@ def parse_args(argv=None):
     p.add_argument("--dataset", default="EyeQ")
     p.add_argument("--federation", default=None,
                    help="JSON file, one entry per client (dataset + paths); the heterogeneous run")
-    p.add_argument("--ablation", choices=["none", "no-attr"], default="none",
-                   help="no-attr drops the attribute clients, training the general head alone")
+    p.add_argument("--ablation", choices=["none", "no-attr", "unmasked"], default="none",
+                   help="no-attr drops the attribute clients; unmasked averages every head "
+                        "over every client instead of only its annotators")
+    p.add_argument("--weighting", choices=["proportional", "domain-balanced"], default="proportional",
+                   help="proportional weights clients by sample count; domain-balanced gives "
+                        "each dataset equal weight regardless of its size")
     p.add_argument("--local-epochs", type=int, default=1)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=0.004)
@@ -398,6 +406,8 @@ def main(argv=None):
         train_csv=args.train_csv, test_csv=args.test_csv,
         train_images_dir=args.train_images_dir, test_images_dir=args.test_images_dir,
     )
+    masked = args.ablation != "unmasked"
+    policy = args.weighting.replace("-", "_")
     energy_dir = os.path.splitext(args.record)[0] + "_energy" if args.record else "."
     with measure_energy(energy_dir) as energy_result:
         if args.federation:
@@ -407,17 +417,18 @@ def main(argv=None):
                 if not client_cfgs:
                     raise SystemExit("--ablation no-attr left no general client in the federation")
             proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
-            aggregator = make_aggregator(args.algo, cfg)
+            aggregator = make_aggregator(args.algo, cfg, policy=policy, masked=masked)
             metrics, history = run_federation(cfg, client_cfgs, rounds=args.rounds,
                                               proximal_mu=proximal_mu, aggregator=aggregator)
             extra = {"algo": args.algo, "datasets": [c.dataset for c in client_cfgs],
-                     "ablation": args.ablation}
+                     "ablation": args.ablation, "weighting": args.weighting}
         else:
             proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
-            aggregator = make_aggregator(args.algo, cfg)
+            aggregator = make_aggregator(args.algo, cfg, policy=policy, masked=masked)
             metrics, history = run(cfg, num_clients=args.clients, rounds=args.rounds,
                                    proximal_mu=proximal_mu, aggregator=aggregator)
-            extra = {"algo": args.algo, "clients": args.clients}
+            extra = {"algo": args.algo, "clients": args.clients,
+                     "ablation": args.ablation, "weighting": args.weighting}
     extra["val_history"] = history
     if energy_result:
         extra["energy"] = energy_result

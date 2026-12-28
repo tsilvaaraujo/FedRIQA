@@ -42,12 +42,14 @@ if [[ "${task}" == "federation" ]]; then
     tag="fed_${algo}_r${rounds}_b${BATCH_SIZE}_lr${LR}_le${LOCAL_EPOCHS}_s${seed}"
     [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
     [[ "${ABLATION}" == "none" ]] || tag="${tag}_${ABLATION//-/}"
+    [[ "${WEIGHTING}" == "proportional" ]] || tag="${tag}_${WEIGHTING//-/}"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
     cmd=("${CONTAINER_CMD}" run \
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
         -m riqa.simulate --federation "${FEDERATION_FILE}" --algo "${algo}" --rounds "${rounds}" \
-        --seed "${seed}" --ablation "${ABLATION}" --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
+        --seed "${seed}" --ablation "${ABLATION}" --weighting "${WEIGHTING}" \
+        --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
         ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
