@@ -66,7 +66,7 @@ def write_run_record(path: str, cfg, metrics: dict, extra: dict = None) -> None:
 
     config = asdict(cfg) if is_dataclass(cfg) else dict(cfg)
     record = {
-        "riqa_version": __version__,
+        "fedriqa_version": __version__,
         "torch_version": torch.__version__,
         "backend": accelerator_backend(),
         "seed": getattr(cfg, "seed", None),

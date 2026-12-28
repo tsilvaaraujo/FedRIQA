@@ -24,4 +24,5 @@ def test_run_record_pins_backend_and_torch(tmp_path):
     record = json.loads(path.read_text())
     assert record["backend"] in {"cpu", "cuda", "rocm"}
     assert record["torch_version"]
+    assert record["fedriqa_version"]
     assert record["metrics"]["accuracy"] == 1.0

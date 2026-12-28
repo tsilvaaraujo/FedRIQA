@@ -92,8 +92,9 @@ alone). The second run tags its records `_noattr`, so both land side by side und
 
 `simulate` (one dataset partitioned IID across `CLIENTS`) and `central` are
 single-dataset baselines and use `DATASETS` / `CLIENTS`. `fedprox` gets
-`PROXIMAL_MU`; the adaptive server optimisers get `ADAPTIVE_SERVER_LR` (smaller than
-the default of 1). Regenerate with `generate_job_list.sh` or `submit.sh --regen`.
+`PROXIMAL_MU`; `fedadam` gets `ADAPTIVE_SERVER_LR` (much smaller than the default of
+1, so the adaptive step does not overwrite the pretrained backbone) and
+`ADAPTIVE_SERVER_TAU`. Regenerate with `generate_job_list.sh` or `submit.sh --regen`.
 
 ## Notes
 
