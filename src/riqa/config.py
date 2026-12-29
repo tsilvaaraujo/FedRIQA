@@ -3,12 +3,12 @@
 A single ``RiqaConfig`` drives both standalone (centralised) training and the
 federated client, so the two paths share one source of truth. Values default to
 ``Main_EyeQuality_tuned_parallel.py`` (SGD-nesterov, lr 0.004, cosine+warmup,
-etc.). ``from_mapping`` accepts Flower ``run_config`` keys (``riqa.lr`` ...);
-data paths fall back to environment variables (which vary per cluster node).
+etc.); data paths fall back to environment variables (which vary per cluster
+node).
 """
 import os
-from dataclasses import dataclass, field, fields
-from typing import List, Mapping, Optional
+from dataclasses import dataclass, field
+from typing import List, Optional
 
 LABEL_IDX = ["Good", "Usable", "Reject"]
 
@@ -120,20 +120,3 @@ class RiqaConfig:
     @property
     def label_idx(self) -> List[str]:
         return LABEL_IDX[: self.n_classes]
-
-    @classmethod
-    def from_mapping(cls, mapping: Optional[Mapping] = None, prefix: str = "riqa.") -> "RiqaConfig":
-        """Build from a flat mapping (e.g. Flower ``run_config``).
-
-        Reads keys ``{prefix}{field}`` with ``-`` or ``_`` between words, so both
-        ``riqa.weight-decay`` and ``riqa.weight_decay`` work. Unknown keys are
-        ignored; missing keys keep their default.
-        """
-        mapping = dict(mapping or {})
-        kwargs = {}
-        for f in fields(cls):
-            for key in (f"{prefix}{f.name}", f"{prefix}{f.name.replace('_', '-')}"):
-                if key in mapping and mapping[key] is not None:
-                    kwargs[f.name] = mapping[key]
-                    break
-        return cls(**kwargs)
