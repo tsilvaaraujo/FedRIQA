@@ -85,8 +85,10 @@ else
     cmd=("${CONTAINER_CMD}" run \
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
         -m riqa.train --epochs "${EPOCHS}" --seed "${seed}" \
+        --train-csv "${EYEQ_TRAIN_CSV}" --train-images-dir "${EYEQ_TRAIN_IMAGES}" \
+        --test-csv "${EYEQ_TEST_CSV}" --test-images-dir "${EYEQ_TEST_IMAGES}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --model-dir "${outdir}" \
-        ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"})
+        ${cw[@]+"${cw[@]}"} ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"})
 fi
 
 echo "[run_one] ${tag}"
