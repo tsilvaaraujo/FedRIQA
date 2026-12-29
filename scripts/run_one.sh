@@ -22,6 +22,13 @@ for b in ${DATA_BINDS}; do binds+=(-B "${b}"); done
 envs=()
 for kv in ${CONTAINER_ENV}; do envs+=(--env "${kv}"); done
 
+# MIOpen's SQLite perf-db breaks on Lustre/NFS file locking (disk I/O error), so
+# keep it on node-local storage, isolated per job task.
+miopen_db="${MIOPEN_DB_ROOT:-/tmp}/miopen-${USER:-riqa}-${SLURM_JOB_ID:-$$}.${SLURM_ARRAY_TASK_ID:-0}"
+mkdir -p "${miopen_db}"
+binds+=(-B "${miopen_db}")
+envs+=(--env "MIOPEN_USER_DB_PATH=${miopen_db}" --env "MIOPEN_CUSTOM_CACHE_DIR=${miopen_db}")
+
 gpu=()
 [[ -n "${CONTAINER_GPU_FLAG}" ]] && gpu=(${CONTAINER_GPU_FLAG})
 
