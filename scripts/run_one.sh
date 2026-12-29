@@ -89,8 +89,11 @@ else
     tag="central_${dataset}_b${BATCH_SIZE}_lr${LR}_s${seed}"
     [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
     outdir="${RESULTS_DIR}/${tag}"
-    cmd=("${CONTAINER_CMD}" run \
+    nproc="${NUM_GPUS}"
+    [[ "${nproc}" == "0" ]] && nproc=gpu   # match the federated default of all visible GPUs
+    cmd=("${CONTAINER_CMD}" exec \
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
+        torchrun --standalone --nproc_per_node="${nproc}" \
         -m riqa.train --epochs "${EPOCHS}" --seed "${seed}" \
         --train-csv "${EYEQ_TRAIN_CSV}" --train-images-dir "${EYEQ_TRAIN_IMAGES}" \
         --test-csv "${EYEQ_TEST_CSV}" --test-images-dir "${EYEQ_TEST_IMAGES}" \
