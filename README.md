@@ -8,15 +8,13 @@ over RGB/HSV/LAB, fused to a Good/Usable/Reject decision) packaged for two uses:
    adaptive FedAdam over IID clients in a single process, reproducible from this
    repository alone (no Flower needed).
 
-The same federated adapters also attach as a git **submodule** to
-[`enerfl-benchmarking`](../enerfl-benchmarking), which adds EnerFL energy
-profiling on top of the identical FL maths.
+Per-run **energy** is measured through the vendored `enerfl` submodule
+(`external/enerfl`); see [Energy measurement](#energy-measurement).
 
 Built on the reproduced EyeQ/MCF-Net baseline: a shared extractor with the
 general Good/Usable/Reject head, plus attribute heads and taxonomy harmonisation
 for the multi-dataset clients (BRSET/DeepDRiD/MSHF). Masked aggregation
-(`aggregate.py`) and the multi-dataset loaders are in place; the EnerFL benchmark
-coupling is next.
+(`aggregate.py`) and the multi-dataset loaders are in place.
 
 ## Design choices
 
@@ -41,11 +39,12 @@ src/riqa/
   loss.py        # mcf_loss (general) + masked_attribute_loss / multitask_loss
   taxonomy.py    # canonical attributes + per-dataset map (harmonisation)
   metric.py      # compute_metric (quadratic kappa, per-class F1/AUC, ...)
-  config.py      # RiqaConfig (defaults = tuned recipe); from_mapping for Flower run_config
+  config.py      # RiqaConfig (defaults = tuned recipe)
   engine.py      # train_one_epoch / evaluate (pure torch; optional FedProx term)
   aggregate.py   # masked weighted FedAvg (one source of truth, server-side)
-  federated.py   # adapters for enerfl-benchmarking (no Flower import)
+  federated.py   # shared FL adapters used by simulate (no Flower import)
   simulate.py    # self-contained federated runner (FedAvg/FedProx, no Flower)
+  energy.py      # per-run energy via the vendored enerfl submodule
   repro.py       # determinism (seeding) + run records
   train.py       # standalone centralised CLI
   fundus_prep.py # EyeQ FOV crop (vendored; OpenCV)
@@ -88,7 +87,7 @@ attribute client trains only the heads it annotates (`train_one_epoch_attr` with
 `masked_attribute_loss`), so the other heads get no gradient and are reconciled
 by masked aggregation (`aggregate.py`). `federated.py` exposes
 `build_model_attr`, `build_attr_dataloaders`, `local_train_attr` and
-`local_evaluate_attr` (per-attribute accuracy / F1) for the benchmark glue.
+`local_evaluate_attr` (per-attribute accuracy / F1) for the attribute clients.
 
 ## Preprocessing (raw fundus images → processed images)
 
@@ -129,8 +128,7 @@ python -m riqa.train \
 `riqa.simulate` runs federated training in a single process, so the federated
 results are reproducible from this repository alone, without Flower or the
 benchmark. It shards one dataset IID across virtual clients, trains each with the
-same adapters the benchmark uses, and aggregates with the masked rules in
-`aggregate.py`.
+`federated.py` adapters, and aggregates with the masked rules in `aggregate.py`.
 
 ```bash
 python -m riqa.simulate --rounds 20 --clients 4 --algo fedprox --proximal-mu 0.1 \
@@ -222,21 +220,26 @@ the attribute mechanism.
 over all clients (including those that never annotate it). Comparing it against the
 masked default isolates the effect of masked aggregation.
 
-## Federated use (enerfl-benchmarking)
+## Energy measurement
 
-The benchmark reuses the same `federated.py` adapters and `aggregate.fedavg`,
-adding EnerFL energy profiling. Add as a submodule and let it import `riqa`:
+Training energy is measured per run through the vendored **enerfl** submodule
+(`external/enerfl`), which training imports without Flower. Initialise it once
+after cloning (or clone with `--recurse-submodules`):
 
 ```bash
-cd enerfl-benchmarking
-git submodule add -b main https://github.com/tsilvaaraujo/FedRIQA.git riqa
+git submodule update --init external/enerfl
 ```
 
-The benchmark's `client.py` / `server.py` route `MODEL_NAME=MCF-Net` +
-`DATASET=EyeQ` into `riqa.federated`. Data paths are passed per node via
-`EYEQ_TRAIN_CSV`, `EYEQ_TRAIN_IMAGES_DIR`, `EYEQ_TEST_CSV`, `EYEQ_TEST_IMAGES_DIR`
-(or `EYEQ_IMAGES_ROOT` with `train/` and `test/` subdirs). Hyperparameters come
-from `[tool.flwr.app.config]` keys `riqa.*`.
+`riqa.simulate` wraps training in `energy.measure_energy`, which auto-detects the
+available `enerfl.energy` backends and writes the totals into the run record under
+`energy`: `joules_by_domain` (`cpu`, `dram`, `gpu`, `node`, kept separate so node
+and GPU energy are never double-counted) and `joules_per_device`. Backends are
+`amdsmi` (per-GCD GPU energy), `pm_counters` (whole-node energy from
+`/sys/cray/pm_counters`, e.g. Frontier), and `nvml` / `rapl` / `hwmon`. With no
+backend present it is a no-op (empty `energy`), so a run never depends on it.
+
+On a Slurm cluster, `scripts/collect_energy.sh` also reports whole-node energy per
+job from `sacct` (`ConsumedEnergy`), independent of the submodule.
 
 ## Multi-GPU (DDP)
 
@@ -254,10 +257,10 @@ torchrun --standalone --nproc_per_node=4 -m riqa.train \
   --epochs 60 --batch-size 16
 ```
 
-**Federated** — set `riqa.num-gpus` (per client) in the benchmark config. When a
+**Federated** — pass `--num-gpus N` (per client) to `riqa.simulate`. When a
 client's node has that many GPUs, each local round runs with DDP across them
 (spawned internally) and the trained weights go back to the aggregator as usual.
-`num-gpus = 0` uses every visible GPU; `1` (default) keeps the single-device path.
+`--num-gpus 0` (the default) uses every visible GPU; `1` keeps the single-device path.
 
 The distributed code runs on the `gloo` CPU backend in tests, so it is validated
 without a GPU; the real speedup is measured on the cluster.
