@@ -56,6 +56,23 @@ def _federation(eyeq_dir, deepdrid_dir):
     return base, [eyeq, deepdrid]
 
 
+def test_split_less_client_carves_disjoint_test(deepdrid_dir):
+    # A client with no official test split (like MSHF) still gets a held-out test,
+    # carved disjoint from its train and validation data.
+    cfg = RiqaConfig(pretrained=False, batch_size=2, crop_size=CROP, num_workers=0,
+                     seed=0, dataset="DeepDRiD", val_frac=0.25, test_frac=0.25,
+                     attr_train_labels=deepdrid_dir["csv"], attr_train_images_dir=deepdrid_dir["images"])
+    client = simulate._client_runtime(cfg)
+    assert client["test_loader"] is not None and client["val_loader"] is not None
+    train_idx = set(client["train_ds"].indices)
+    val_idx = set(client["val_loader"].dataset.indices)
+    test_idx = set(client["test_loader"].dataset.indices)
+    assert train_idx and val_idx and test_idx
+    assert train_idx.isdisjoint(val_idx)
+    assert train_idx.isdisjoint(test_idx)
+    assert val_idx.isdisjoint(test_idx)
+
+
 def test_federation_reports_per_dataset_metrics(eyeq_dir, deepdrid_dir):
     base, clients = _federation(eyeq_dir, deepdrid_dir)
     metrics, _ = simulate.run_federation(base, clients, rounds=1)

@@ -274,10 +274,34 @@ def load_federation(path: str, base_cfg: RiqaConfig):
     return clients
 
 
+def _carve_train_val_test(cfg: RiqaConfig):
+    """Train/val/test for a client with no official test split.
+
+    Holds out a deterministic, disjoint ``test_frac`` slice from the client's own
+    labelled set, then splits the rest into train and validation, so a dataset
+    that ships a single file (e.g. MSHF) still reports final test metrics without
+    ever testing on data it trained on.
+    """
+    train_full = _load_train(cfg)
+    eval_full = _load_train_eval(cfg)
+    strat = _stratify_labels(train_full)
+    keep_idx, test_idx = train_val_split(len(train_full), cfg.test_frac, cfg.seed, stratify=strat)
+    keep_strat = [strat[i] for i in keep_idx] if strat is not None else None
+    sub_train, sub_val = train_val_split(len(keep_idx), cfg.val_frac, cfg.seed, stratify=keep_strat)
+    train_ds = Subset(train_full, keep_idx[sub_train].tolist())
+    val_ds = Subset(eval_full, keep_idx[sub_val].tolist()) if len(sub_val) else None
+    test_ds = Subset(eval_full, test_idx.tolist()) if len(test_idx) else None
+    return train_ds, val_ds, test_ds
+
+
 def _client_runtime(client_cfg: RiqaConfig):
     attr = _is_attr(client_cfg)
-    train_ds, val_ds = _split_train_val(client_cfg)
     test_full = _load_test(client_cfg)
+    if test_full is not None:
+        train_ds, val_ds = _split_train_val(client_cfg)
+        test_ds = test_full
+    else:
+        train_ds, val_ds, test_ds = _carve_train_val_test(client_cfg)
     if attr:
         batch_loss = engine.attr_batch_loss(attributes_for(client_cfg.dataset))
     else:
@@ -287,8 +311,8 @@ def _client_runtime(client_cfg: RiqaConfig):
         "train_ds": train_ds,
         "val_loader": _loader(val_ds, client_cfg, shuffle=False, seed=client_cfg.seed)
         if val_ds is not None else None,
-        "test_loader": _loader(test_full, client_cfg, shuffle=False, seed=client_cfg.seed)
-        if test_full is not None else None,
+        "test_loader": _loader(test_ds, client_cfg, shuffle=False, seed=client_cfg.seed)
+        if test_ds is not None else None,
         "local_train": fed.local_train_attr if attr else fed.local_train,
         "local_eval": fed.local_evaluate_attr if attr else fed.local_evaluate,
         "batch_loss": batch_loss,

@@ -79,6 +79,10 @@ class RiqaConfig:
     # so convergence and round selection never touch the official test set; 0
     # disables it and trains on everything.
     val_frac: float = 0.1
+    # Held-out test fraction for a client that ships no official test split (e.g.
+    # MSHF): a deterministic, disjoint slice carved from its own data so it still
+    # reports final test metrics. Ignored when an official test split is given.
+    test_frac: float = 0.2
     crop_size: int = 224
     num_workers: int = 4
     seed: int = 0
