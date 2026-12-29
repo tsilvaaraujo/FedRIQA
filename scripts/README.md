@@ -94,6 +94,12 @@ masking ablation (every head averaged over every client), tagged `_unmasked`.
 tagged `_domainbalanced`; both default off and each tags its records so runs land
 side by side.
 
+Training-recipe knobs for the federated runs: `CLASS_WEIGHTED=1` weights the quality
+loss by inverse class frequency (handles the rare Reject class), tagged `_cw`;
+`ROUND_SCHEDULE=cosine` decays the local learning rate across rounds (with
+`ROUND_WARMUP=N` warmup rounds), tagged `_rscosinewN`. Both default off and tag their
+records, so a recipe run sits beside its baseline under `RESULTS_DIR`.
+
 `simulate` (one dataset partitioned IID across `CLIENTS`) and `central` are
 single-dataset baselines and use `DATASETS` / `CLIENTS`. `fedprox` gets
 `PROXIMAL_MU`; `fedadam` gets `ADAPTIVE_SERVER_LR` (much smaller than the default of
