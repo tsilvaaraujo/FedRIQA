@@ -44,6 +44,8 @@ class RiqaConfig:
 
     # --- federated: local work per round ---
     local_epochs: int = 1
+    round_schedule: str = "none"    # none | cosine: decay the local lr across rounds
+    round_warmup: int = 0           # linear warmup rounds before the decay
 
     # --- federated aggregation (server-side: FedOpt) ---
     server_lr: float = 1.0          # 1 for avg / momentum; smaller for adaptive

@@ -31,6 +31,17 @@ pretrained=()
 amp=()
 [[ "${AMP}" == "1" ]] && amp=(--amp)
 
+recipe=(--round-schedule "${ROUND_SCHEDULE}" --round-warmup "${ROUND_WARMUP}")
+cw=()
+[[ "${CLASS_WEIGHTED}" == "1" ]] && cw=(--class-weighted)
+
+recipe_tag() {
+    local t=""
+    [[ "${ROUND_SCHEDULE}" == "none" ]] || t="${t}_rs${ROUND_SCHEDULE}w${ROUND_WARMUP}"
+    [[ "${CLASS_WEIGHTED}" == "1" ]] && t="${t}_cw"
+    echo "${t}"
+}
+
 algo_extra() {
     case "${algo}" in
         fedprox) echo "--proximal-mu ${PROXIMAL_MU}" ;;
@@ -43,6 +54,7 @@ if [[ "${task}" == "federation" ]]; then
     [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
     [[ "${ABLATION}" == "none" ]] || tag="${tag}_${ABLATION//-/}"
     [[ "${WEIGHTING}" == "proportional" ]] || tag="${tag}_${WEIGHTING//-/}"
+    tag="${tag}$(recipe_tag)"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
     cmd=("${CONTAINER_CMD}" run \
@@ -51,10 +63,12 @@ if [[ "${task}" == "federation" ]]; then
         --seed "${seed}" --ablation "${ABLATION}" --weighting "${WEIGHTING}" \
         --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
+        ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} \
         ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
     tag="${dataset}_${algo}_c${clients}_r${rounds}_b${BATCH_SIZE}_lr${LR}_le${LOCAL_EPOCHS}_s${seed}"
     [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
+    tag="${tag}$(recipe_tag)"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
     cmd=("${CONTAINER_CMD}" run \
@@ -62,6 +76,7 @@ elif [[ "${task}" == "simulate" ]]; then
         -m riqa.simulate --algo "${algo}" --clients "${clients}" --rounds "${rounds}" \
         --seed "${seed}" --dataset "${dataset}" --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
+        ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} \
         ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 else
     tag="central_${dataset}_b${BATCH_SIZE}_lr${LR}_s${seed}"

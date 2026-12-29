@@ -20,6 +20,7 @@ is the shared source of truth.
 import argparse
 import copy
 import json
+import math
 import os
 import time
 from collections import OrderedDict
@@ -175,6 +176,23 @@ def make_aggregator(algo: str, cfg: RiqaConfig, policy: str = "proportional", ma
         base, aggregate_delta(updates, base, policy=policy, masked=masked))
 
 
+def round_lr(cfg: RiqaConfig, rnd: int, rounds: int) -> float:
+    """Local learning rate for round ``rnd`` (0-indexed) of ``rounds``.
+
+    ``cfg.round_schedule`` of ``none`` keeps ``cfg.lr`` flat; ``cosine`` warms up
+    linearly for ``cfg.round_warmup`` rounds, then decays toward zero.
+    """
+    if cfg.round_schedule == "none":
+        return cfg.lr
+    warmup = max(cfg.round_warmup, 0)
+    if rnd < warmup:
+        return cfg.lr * (rnd + 1) / warmup
+    if cfg.round_schedule == "cosine":
+        progress = (rnd - warmup) / max(1, rounds - warmup)
+        return cfg.lr * 0.5 * (1.0 + math.cos(math.pi * progress))
+    raise ValueError(f"unknown round_schedule {cfg.round_schedule!r}; known: none, cosine")
+
+
 def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0, aggregator=None):
     """Run ``rounds`` of federated training; returns the final-round metrics."""
     seed_everything(cfg.seed)
@@ -201,13 +219,14 @@ def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0
     history = []
     for rnd in range(rounds):
         base = _snapshot(global_model)
+        round_cfg = replace(cfg, lr=round_lr(cfg, rnd, rounds))
         updates = []
         for cid, shard in enumerate(shards):
             local_model.load_state_dict(base)
             local_model.zero_grad(set_to_none=True)
             loader = _loader(shard, cfg, shuffle=True, drop_last=True,
                              seed=cfg.seed + rnd * num_clients + cid)
-            stats = local_train(local_model, loader, cfg, device, proximal_mu=proximal_mu)
+            stats = local_train(local_model, loader, round_cfg, device, proximal_mu=proximal_mu)
             updates.append({
                 "params": _snapshot(local_model),
                 "num_examples": stats["num-examples"],
@@ -301,13 +320,14 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
     for rnd in range(rounds):
         round_start = time.perf_counter()
         base = _snapshot(global_model)
+        lr_r = round_lr(cfg, rnd, rounds)
         updates = []
         for cid, client in enumerate(clients):
             local_model.load_state_dict(base)
             local_model.zero_grad(set_to_none=True)
             loader = _loader(client["train_ds"], client["cfg"], shuffle=True, drop_last=True,
                              seed=cfg.seed + rnd * num_clients + cid)
-            stats = client["local_train"](local_model, loader, client["cfg"], device,
+            stats = client["local_train"](local_model, loader, replace(client["cfg"], lr=lr_r), device,
                                           proximal_mu=proximal_mu)
             updates.append({
                 "params": _snapshot(local_model),
@@ -375,6 +395,12 @@ def parse_args(argv=None):
     p.add_argument("--weighting", choices=["proportional", "domain-balanced"], default="proportional",
                    help="proportional weights clients by sample count; domain-balanced gives "
                         "each dataset equal weight regardless of its size")
+    p.add_argument("--round-schedule", choices=["none", "cosine"], default="none",
+                   help="decay the local learning rate across rounds (none keeps it flat)")
+    p.add_argument("--round-warmup", type=int, default=0,
+                   help="linear warmup rounds before the round schedule decays")
+    p.add_argument("--class-weighted", dest="class_weighted", action="store_true",
+                   help="weight the quality loss by inverse class frequency (handles the Reject imbalance)")
     p.add_argument("--local-epochs", type=int, default=1)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=0.004)
@@ -401,6 +427,8 @@ def main(argv=None):
         dataset=args.dataset, pretrained=args.pretrained, lr=args.lr,
         batch_size=args.batch_size, local_epochs=args.local_epochs, seed=args.seed,
         num_gpus=args.num_gpus, val_frac=args.val_frac, amp=args.amp,
+        class_weighted=args.class_weighted,
+        round_schedule=args.round_schedule, round_warmup=args.round_warmup,
         server_lr=args.server_lr, server_momentum=args.server_momentum,
         server_beta1=args.server_beta1, server_beta2=args.server_beta2, server_tau=args.server_tau,
         train_csv=args.train_csv, test_csv=args.test_csv,
