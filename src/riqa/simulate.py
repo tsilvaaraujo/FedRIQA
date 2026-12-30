@@ -232,7 +232,7 @@ def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0
                 "num_examples": stats["num-examples"],
                 "domain": cfg.dataset,
                 "num_steps": max(cfg.local_epochs, 1) * len(loader),
-                "mask": trained_param_mask(local_model),
+                "mask": stats.get("mask") or trained_param_mask(local_model),
                 "train_loss": stats.get("train_loss"),
             })
 
@@ -358,7 +358,7 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
                 "num_examples": stats["num-examples"],
                 "domain": client["cfg"].dataset,
                 "num_steps": max(client["cfg"].local_epochs, 1) * len(loader),
-                "mask": trained_param_mask(local_model),
+                "mask": stats.get("mask") or trained_param_mask(local_model),
                 "train_loss": stats.get("train_loss"),
             })
 

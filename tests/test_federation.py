@@ -96,6 +96,36 @@ def test_federation_masks_unannotated_heads(eyeq_dir, deepdrid_dir):
     assert not torch.equal(model.attr_heads["clarity"][0].weight, clarity0)
 
 
+def test_federation_uses_client_reported_mask(eyeq_dir, deepdrid_dir):
+    # The DDP general client trains in a spawned worker, so its gradients never reach
+    # the local model here; it reports its trained-parameter mask in stats instead.
+    # run_federation must honour that reported mask rather than recompute an all-False
+    # one from the gradient-less local model (the bug that dropped EyeQ from aggregation).
+    base, clients = _federation(eyeq_dir, deepdrid_dir)
+    seed_everything(base.seed)
+    model = F.build_model_attr(base)
+    frozen_key = "combine1.0.weight"
+    frozen0 = model.combine1[0].weight.detach().clone()
+
+    real_local_train = F.local_train
+
+    def reporting_local_train(m, loader, cfg, device, proximal_mu=0.0):
+        stats = real_local_train(m, loader, cfg, device, proximal_mu=proximal_mu)
+        mask = trained_param_mask(m)
+        mask[frozen_key] = False  # the reported mask says this head was not trained
+        stats["mask"] = mask
+        return stats
+
+    F.local_train = reporting_local_train
+    try:
+        simulate.run_federation(base, clients, rounds=1, model=model)
+    finally:
+        F.local_train = real_local_train
+
+    # the reported mask excluded this general-head param -> no client trained it -> unchanged
+    assert torch.equal(model.combine1[0].weight, frozen0)
+
+
 def test_drop_attribute_clients_keeps_general_only(eyeq_dir, deepdrid_dir):
     _, clients = _federation(eyeq_dir, deepdrid_dir)
     general = simulate.drop_attribute_clients(clients)
