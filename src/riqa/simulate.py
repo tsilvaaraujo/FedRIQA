@@ -353,12 +353,15 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
                              seed=cfg.seed + rnd * num_clients + cid)
             stats = client["local_train"](local_model, loader, replace(client["cfg"], lr=lr_r), device,
                                           proximal_mu=proximal_mu)
+            mask = stats.get("mask") or trained_param_mask(local_model)
+            print(f"[mask-debug] round {rnd + 1} {client['cfg'].dataset}: "
+                  f"trained_params={sum(mask.values())}/{len(mask)}", flush=True)
             updates.append({
                 "params": _snapshot(local_model),
                 "num_examples": stats["num-examples"],
                 "domain": client["cfg"].dataset,
                 "num_steps": max(client["cfg"].local_epochs, 1) * len(loader),
-                "mask": stats.get("mask") or trained_param_mask(local_model),
+                "mask": mask,
                 "train_loss": stats.get("train_loss"),
             })
 
