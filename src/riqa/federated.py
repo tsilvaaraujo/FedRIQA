@@ -16,6 +16,7 @@ from torch.utils.data import DataLoader, DistributedSampler, Subset
 
 from . import distributed as D
 from . import transforms as T
+from .aggregate import trained_param_mask
 from .config import RiqaConfig
 from .data import iid_partition, load_deepdrid, load_mshf, load_split
 from .engine import evaluate, evaluate_attr, evaluate_fidelity, set_amp, train_one_epoch, train_one_epoch_attr
@@ -180,7 +181,7 @@ def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proxima
     if rank == 0:
         D.log_gpu_memory(f"eyeq ddp rank{rank}")
         state = {k: v.detach().cpu() for k, v in model.state_dict().items()}
-        return {"state_dict": state, "train_loss": last_loss}
+        return {"state_dict": state, "train_loss": last_loss, "mask": trained_param_mask(model)}
     return None
 
 
@@ -192,7 +193,12 @@ def _local_train_ddp(model, subset, cfg: RiqaConfig, proximal_mu: float, world_s
     # The general DDP worker returns only the general heads; attribute heads stay
     # at their incoming global values, which masked aggregation expects.
     model.load_state_dict(result["state_dict"], strict=False)
-    return {"train_loss": float(result["train_loss"]), "num-examples": len(subset)}
+    # The gradients that say which parameters this client trained live in the spawned
+    # worker, not here, so the mask travels back with the result. The worker names only
+    # the general model's parameters; the attribute heads it never built stay masked out.
+    worker_mask = result["mask"]
+    mask = {name: worker_mask.get(name, False) for name, _ in model.named_parameters()}
+    return {"train_loss": float(result["train_loss"]), "num-examples": len(subset), "mask": mask}
 
 
 def local_evaluate(model, testloader, cfg: RiqaConfig, device) -> Dict:
