@@ -101,12 +101,50 @@ def test_recorded_run_saves_model_and_scores_only_annotated_heads(tmp_path, eyeq
 
     cfg = replace(RiqaConfig(pretrained=False), **spec[0])
     model = F.build_model_attr(cfg)
-    model.load_state_dict(torch.load(tmp_path / "out" / "run.lr0.1.pth", weights_only=True))
+    saved = torch.load(tmp_path / "out" / "run.lr0.1.pth", weights_only=True)
+    model.load_state_dict(saved["model"])
     loader = simulate._client_runtime(cfg)["test_loader"]
     again = F.local_evaluate(model, loader, cfg, "cpu", attributes=saved_record["annotated_attributes"])
     assert again["test_logloss"] == pytest.approx(metrics["EyeQ/test_logloss"])
     assert {k: v for k, v in again.items() if "fidelity" in k} == {
         k[len("EyeQ/"):]: v for k, v in metrics.items() if "fidelity" in k}
+
+
+def test_local_bn_stats_change_evaluation_but_not_training(tmp_path, eyeq_dir, deepdrid_dir):
+    base, clients = _federation(eyeq_dir, deepdrid_dir)
+    runs = {}
+    for local in (False, True):
+        path = tmp_path / f"{local}.pth"
+        metrics, _ = simulate.run_federation(replace(base, local_bn_stats=local), clients,
+                                             rounds=2, checkpoint=str(path))
+        runs[local] = metrics, torch.load(path, weights_only=True)
+    (shared, shared_ckpt), (local, local_ckpt) = runs[False], runs[True]
+
+    # same trained model, so the run with local statistics also yields the default arm
+    assert all(torch.equal(v, local_ckpt["model"][k]) for k, v in shared_ckpt["model"].items())
+    assert {k[len("shared_bn/"):]: v for k, v in local.items() if k.startswith("shared_bn/")} == {
+        k: v for k, v in shared.items() if k != "round"}
+    assert local["EyeQ/test_logloss"] != shared["EyeQ/test_logloss"]
+
+    eyeq_stats, deepdrid_stats = local_ckpt["client_bn_stats"]
+    key = "classA.norm5.running_mean"
+    assert not torch.equal(eyeq_stats[key], deepdrid_stats[key])
+    assert shared_ckpt["client_bn_stats"] == [{}, {}]
+
+    # EyeQ is evaluated with the aggregated weights under its own statistics
+    model = F.build_model_attr(base)
+    model.load_state_dict({**local_ckpt["model"], **eyeq_stats})
+    loader = simulate._client_runtime(clients[0])["test_loader"]
+    again = F.local_evaluate(model, loader, clients[0], "cpu")
+    assert again["test_logloss"] == pytest.approx(local["EyeQ/test_logloss"])
+
+
+def test_frozen_client_uses_shared_bn_stats():
+    # it never updates its statistics, so keeping them would pin it to the initial ones
+    model = F.build_model_attr(RiqaConfig(pretrained=False))
+    withheld = {name: False for name, _ in model.named_buffers(remove_duplicate=False)}
+    assert simulate._client_bn_stats(model, withheld) == {}
+    assert set(simulate._client_bn_stats(model, {})) == set(withheld)
 
 
 def test_federation_masks_unannotated_heads(eyeq_dir, deepdrid_dir):

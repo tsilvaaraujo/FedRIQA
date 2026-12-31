@@ -131,14 +131,33 @@ def _train_pool_and_val(cfg: RiqaConfig):
     return train_ds, val_loader
 
 
-def _evaluate_clients(clients, loader_key: str, model, device, rnd: int) -> dict:
-    """Evaluate every client's ``loader_key`` loader and prefix each metric with its dataset."""
+def _client_bn_stats(model, mask) -> dict:
+    """The BN running statistics ``model`` holds, empty for a client that withheld them."""
+    state = model.state_dict()
+    return {name: state[name].detach().cpu().clone()
+            for name, _ in model.named_buffers(remove_duplicate=False) if mask.get(name, True)}
+
+
+def _personalised(model, scratch, bn_stats: dict):
+    """``model`` as a client sees it: loaded into ``scratch`` with the client's BN statistics."""
+    if not bn_stats:
+        return model
+    scratch.load_state_dict({**model.state_dict(), **bn_stats})
+    return scratch
+
+
+def _evaluate_clients(clients, loader_key: str, model, device, rnd: int, scratch=None) -> dict:
+    """Evaluate every client's ``loader_key`` loader and prefix each metric with its dataset.
+
+    Given a ``scratch`` model, each client is evaluated with its own BN statistics.
+    """
     metrics = {"round": rnd}
     for client in clients:
         loader = client[loader_key]
         if loader is None:
             continue
-        for k, v in client["local_eval"](model, loader, client["cfg"], device).items():
+        seen = model if scratch is None else _personalised(model, scratch, client["bn_stats"])
+        for k, v in client["local_eval"](seen, loader, client["cfg"], device).items():
             metrics[f"{client['cfg'].dataset}/{k}"] = v
     return metrics
 
@@ -156,9 +175,10 @@ def _snapshot(model) -> "OrderedDict[str, torch.Tensor]":
     return OrderedDict((k, v.detach().cpu().clone()) for k, v in model.state_dict().items())
 
 
-def _save_checkpoint(model, path: str) -> None:
+def _save_checkpoint(model, path: str, client_bn_stats=()) -> None:
+    """Save the global model and each client's BN statistics, in federation order."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    torch.save(model.state_dict(), path)
+    torch.save({"model": model.state_dict(), "client_bn_stats": list(client_bn_stats)}, path)
 
 
 _SERVER_METHODS = {"fedavgm": "momentum", "fedadam": "adam"}
@@ -329,6 +349,7 @@ def _client_runtime(client_cfg: RiqaConfig, annotated=()):
         "local_eval": fed.local_evaluate_attr if attr
         else partial(fed.local_evaluate, attributes=annotated),
         "batch_loss": batch_loss,
+        "bn_stats": {},
     }
 
 
@@ -342,6 +363,10 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
     backbone over all. Returns the final-round metrics, keyed by dataset.
     ``checkpoint`` is where to save the final global model, so a metric can be
     recomputed later without retraining.
+
+    With ``cfg.local_bn_stats`` every client is evaluated with its own BN statistics.
+    They do not influence training, so the same model is also tested with the
+    aggregated statistics, reported under ``shared_bn/``: one run yields both arms.
     """
     seed_everything(cfg.seed)
     engine.set_amp(cfg.amp)
@@ -369,27 +394,36 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
                              seed=cfg.seed + rnd * num_clients + cid)
             stats = client["local_train"](local_model, loader, replace(client["cfg"], lr=lr_r), device,
                                           proximal_mu=proximal_mu)
+            mask = stats.get("mask") or trained_param_mask(local_model)
+            if cfg.local_bn_stats:
+                client["bn_stats"] = _client_bn_stats(local_model, mask)
             updates.append({
                 "params": _snapshot(local_model),
                 "num_examples": stats["num-examples"],
                 "domain": client["cfg"].dataset,
                 "num_steps": max(client["cfg"].local_epochs, 1) * len(loader),
-                "mask": stats.get("mask") or trained_param_mask(local_model),
+                "mask": mask,
                 "train_loss": stats.get("train_loss"),
             })
 
         global_model.load_state_dict(aggregator(updates, base))
 
-        val_metrics = _evaluate_clients(clients, "val_loader", global_model, device, rnd + 1)
+        val_metrics = _evaluate_clients(clients, "val_loader", global_model, device, rnd + 1,
+                                        scratch=local_model)
         _log_federation(val_metrics, f"round {rnd + 1} (val)", datasets)
         log_gpu_memory(f"main round {rnd + 1}")
         print(f"[time] round {rnd + 1}: {time.perf_counter() - round_start:.0f}s", flush=True)
         history.append(val_metrics)
 
     if checkpoint:
-        _save_checkpoint(global_model, checkpoint)
-    test_metrics = _evaluate_clients(clients, "test_loader", global_model, device, rounds)
+        _save_checkpoint(global_model, checkpoint, [c["bn_stats"] for c in clients])
+    test_metrics = _evaluate_clients(clients, "test_loader", global_model, device, rounds,
+                                     scratch=local_model)
     _log_federation(test_metrics, "final (test)", datasets)
+    if cfg.local_bn_stats:
+        shared = _evaluate_clients(clients, "test_loader", global_model, device, rounds)
+        _log_federation(shared, "final (test, shared BN statistics)", datasets)
+        test_metrics.update({f"shared_bn/{k}": v for k, v in shared.items() if k != "round"})
     return test_metrics, history
 
 
@@ -443,6 +477,9 @@ def parse_args(argv=None):
     p.add_argument("--attr-backbone-lr-scale", type=float, default=RiqaConfig.attr_backbone_lr_scale,
                    help="local lr multiplier for the shared backbone on attribute clients; "
                         "0 freezes it there, so only the quality clients train it")
+    p.add_argument("--local-bn-stats", action="store_true",
+                   help="evaluate each client with its own BN running statistics; the final test "
+                        "also reports the aggregated ones under shared_bn/ (heterogeneous runs only)")
     p.add_argument("--round-schedule", choices=["none", "cosine"], default="none",
                    help="decay the local learning rate across rounds (none keeps it flat)")
     p.add_argument("--round-warmup", type=int, default=0,
@@ -477,6 +514,7 @@ def main(argv=None):
         num_gpus=args.num_gpus, val_frac=args.val_frac, amp=args.amp,
         class_weighted=args.class_weighted, attr_inform_decision=args.attr_inform_decision,
         attr_backbone_lr_scale=args.attr_backbone_lr_scale,
+        local_bn_stats=args.local_bn_stats,
         round_schedule=args.round_schedule, round_warmup=args.round_warmup,
         server_lr=args.server_lr, server_momentum=args.server_momentum,
         server_beta1=args.server_beta1, server_beta2=args.server_beta2, server_tau=args.server_tau,

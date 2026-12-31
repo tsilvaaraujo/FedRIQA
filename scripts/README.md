@@ -94,7 +94,10 @@ masking ablation (every head averaged over every client), tagged `_unmasked`.
 tagged `_domainbalanced`; both default off and each tags its records so runs land
 side by side. `ATTR_BACKBONE_LR_SCALE=X` multiplies the shared backbone's learning
 rate on the attribute clients only, tagged `_bblrX`; `0` freezes it there, so the
-quality clients alone train the backbone and its BN statistics.
+quality clients alone train the backbone and its BN statistics. `LOCAL_BN_STATS=1`
+evaluates each client with its own BN running statistics, tagged `_localbn`. Training
+is unaffected, so the record also holds the usual aggregated-statistics test metrics
+under `shared_bn/`, and no separate default run is needed to compare the two.
 
 Training-recipe knobs for the federated runs: `CLASS_WEIGHTED=1` weights the quality
 loss by inverse class frequency (handles the rare Reject class), tagged `_cw`;
