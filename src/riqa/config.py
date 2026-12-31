@@ -65,6 +65,10 @@ class RiqaConfig:
     # client. 1 trains it like the heads; 0 freezes it and leaves the shared backbone
     # (weights and BN statistics) to the quality clients.
     attr_backbone_lr_scale: float = 1.0
+    # Each client keeps its own BN running statistics and is evaluated with them, so
+    # one site's image statistics never normalise another's. The BN weights are still
+    # aggregated, and training is unaffected (it normalises by batch).
+    local_bn_stats: bool = False
     attr_train_labels: Optional[str] = None       # DeepDRiD CSV or MSHF xlsx
     attr_train_images_dir: Optional[str] = None
     attr_test_labels: Optional[str] = None
