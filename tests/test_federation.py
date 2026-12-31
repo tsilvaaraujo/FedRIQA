@@ -37,6 +37,7 @@ def deepdrid_dir(tmp_path):
             "Clarity": 4 if bad else 10,
             "Field definition": 4 if bad else 8,
             "Artifact": 6 if bad else 0,
+            "Overall quality": 0 if bad else 1,
         })
     csv = tmp_path / "deepdrid.csv"
     pd.DataFrame(rows).to_csv(csv, index=False)

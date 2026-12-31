@@ -98,6 +98,9 @@ quality clients alone train the backbone and its BN statistics. `LOCAL_BN_STATS=
 evaluates each client with its own BN running statistics, tagged `_localbn`. Training
 is unaffected, so the record also holds the usual aggregated-statistics test metrics
 under `shared_bn/`, and no separate default run is needed to compare the two.
+`ATTR_QUALITY_WEIGHT=X` lets the attribute clients also train the general heads on their
+dataset's binary overall-quality verdict (Good against Reject, no target for Usable),
+tagged `_aqX`; it cannot be combined with `ATTR_BACKBONE_LR_SCALE=0`.
 
 Training-recipe knobs for the federated runs: `CLASS_WEIGHTED=1` weights the quality
 loss by inverse class frequency (handles the rare Reject class), tagged `_cw`;

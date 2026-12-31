@@ -328,6 +328,7 @@ def local_train_attr(model, trainloader, cfg: RiqaConfig, device, proximal_mu: f
                 model, trainloader, optimizer, device, present,
                 proximal_mu=proximal_mu, global_params=global_params,
                 max_grad_norm=cfg.max_grad_norm, freeze_bn=frozen,
+                quality_weight=cfg.attr_quality_weight, loss_w=cfg.loss_w,
             )
     finally:
         for p in shared:  # the simulation reuses this model for the quality client

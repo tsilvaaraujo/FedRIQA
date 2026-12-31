@@ -147,16 +147,18 @@ class AttributeDataset(_ColourSpaceDataset):
     problem``) and a presence mask (``attr_mask``, ``1`` where this dataset
     annotates the attribute). ``general``/``general_valid`` carry the optional
     Good/Usable/Reject label; these datasets annotate attributes only, so
-    ``general_valid`` is 0 and the general head is skipped for them.
+    ``general_valid`` is 0 and the general head is skipped for them. ``overall`` is
+    the dataset's own binary quality verdict (``1 = adequate``, NaN when absent).
     """
 
     def __init__(self, image_paths, attr_targets, dataset, general_labels=None,
-                 transform1=None, transform2=None, n_class=3):
+                 transform1=None, transform2=None, n_class=3, overall=None):
         super().__init__(transform1, transform2)
         self.image_names = image_paths
         self.attr_targets = attr_targets
         self.dataset = dataset
         self.general_labels = general_labels
+        self.overall = overall
         self.n_class = n_class
         present = set(tax.attributes_for(dataset))
         self.attr_mask = torch.tensor([1.0 if a in present else 0.0 for a in tax.ATTRIBUTES])
@@ -180,6 +182,7 @@ class AttributeDataset(_ColourSpaceDataset):
             "rgb": rgb, "hsv": hsv, "lab": lab,
             "general": general, "general_valid": general_valid,
             "attr": attr, "attr_mask": self.attr_mask.clone(),
+            "overall": torch.tensor(float("nan") if self.overall is None else self.overall[index]),
         }
 
     def __len__(self):
@@ -187,15 +190,16 @@ class AttributeDataset(_ColourSpaceDataset):
 
 
 def deepdrid_rows(frame: pd.DataFrame, image_dir: str, id_column: str = "image_id"):
-    """Resolve DeepDRiD rows to (image_paths, attr_targets) with 1 = problem.
+    """Resolve DeepDRiD rows to (image_paths, attr_targets, overall) with 1 = problem.
 
     ``frame`` is a regular-fundus label table; its ordinal Clarity / Field
     definition / Artifact columns are binarised through :func:`riqa.taxonomy.to_problem`.
-    Rows whose preprocessed PNG is missing are skipped.
+    Rows whose preprocessed PNG is missing are skipped. ``overall`` keeps the
+    dataset's 1 = adequate polarity.
     """
     attrs = tax.attributes_for("DeepDRiD")
     columns = tax.SOURCE_COLUMNS["DeepDRiD"]
-    image_paths, attr_targets, skipped = [], [], []
+    image_paths, attr_targets, overall, skipped = [], [], [], []
 
     for _, row in frame.iterrows():
         png_path = _resolve_png(image_dir, row[id_column])
@@ -204,31 +208,33 @@ def deepdrid_rows(frame: pd.DataFrame, image_dir: str, id_column: str = "image_i
             continue
         image_paths.append(png_path)
         attr_targets.append({a: tax.to_problem("DeepDRiD", a, row[columns[a]]) for a in attrs})
+        overall.append(float(row.get(tax.OVERALL_COLUMNS["DeepDRiD"], float("nan"))))
 
     _report_skipped(skipped, "DeepDRiD frame")
-    return image_paths, attr_targets
+    return image_paths, attr_targets, overall
 
 
 def load_deepdrid(csv_path: str, image_dir: str, transform1=None, transform2=None,
                   id_column: str = "image_id") -> AttributeDataset:
     """Build an ``AttributeDataset`` from a DeepDRiD regular-fundus label CSV."""
     frame = pd.read_csv(csv_path)
-    image_paths, attr_targets = deepdrid_rows(frame, image_dir, id_column=id_column)
+    image_paths, attr_targets, overall = deepdrid_rows(frame, image_dir, id_column=id_column)
     return AttributeDataset(image_paths, attr_targets, "DeepDRiD",
-                            transform1=transform1, transform2=transform2)
+                            transform1=transform1, transform2=transform2, overall=overall)
 
 
 def mshf_rows(frames, image_dir: str, name_column: str = "image name"):
-    """Resolve MSHF rows to (image_paths, attr_targets) with 1 = problem.
+    """Resolve MSHF rows to (image_paths, attr_targets, overall) with 1 = problem.
 
     ``frames`` is a mapping of sheet name to DataFrame (as ``pd.read_excel(...,
     sheet_name=None)`` returns). MSHF ships ``1 = good``, so
     :func:`riqa.taxonomy.to_problem` inverts it. Sheets lacking the attribute
-    columns (e.g. ``DR-ZJU``) and rows without an image name are skipped.
+    columns (e.g. ``DR-ZJU``) and rows without an image name are skipped. ``overall``
+    keeps the 1 = adequate polarity.
     """
     attrs = tax.attributes_for("MSHF")
     columns = tax.SOURCE_COLUMNS["MSHF"]
-    image_paths, attr_targets, skipped = [], [], []
+    image_paths, attr_targets, overall, skipped = [], [], [], []
 
     for sheet in frames.values():
         if any(columns[a] not in sheet.columns for a in attrs):
@@ -245,9 +251,10 @@ def mshf_rows(frames, image_dir: str, name_column: str = "image name"):
                 continue
             image_paths.append(png_path)
             attr_targets.append({a: tax.to_problem("MSHF", a, row[columns[a]]) for a in attrs})
+            overall.append(float(row.get(tax.OVERALL_COLUMNS["MSHF"], float("nan"))))
 
     _report_skipped(skipped, "MSHF frames")
-    return image_paths, attr_targets
+    return image_paths, attr_targets, overall
 
 
 def load_mshf(xlsx_path: str, image_dir: str, transform1=None, transform2=None,
@@ -257,9 +264,9 @@ def load_mshf(xlsx_path: str, image_dir: str, transform1=None, transform2=None,
     Reading ``.xlsx`` needs the optional ``openpyxl`` dependency (extra ``datasets``).
     """
     frames = pd.read_excel(xlsx_path, sheet_name=None)
-    image_paths, attr_targets = mshf_rows(frames, image_dir, name_column=name_column)
+    image_paths, attr_targets, overall = mshf_rows(frames, image_dir, name_column=name_column)
     return AttributeDataset(image_paths, attr_targets, "MSHF",
-                            transform1=transform1, transform2=transform2)
+                            transform1=transform1, transform2=transform2, overall=overall)
 
 
 def iid_partition(num_rows: int, num_partitions: int, partition_id: int, seed: int = 0) -> np.ndarray:

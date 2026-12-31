@@ -13,7 +13,7 @@ from sklearn.metrics import balanced_accuracy_score, f1_score, roc_auc_score
 
 from . import taxonomy as tax
 from .config import LABEL_IDX
-from .loss import masked_attribute_loss, mcf_loss
+from .loss import good_over_reject, masked_attribute_loss, mcf_loss, overall_quality_loss
 
 _AMP = {"enabled": False, "dtype": torch.bfloat16}
 
@@ -147,11 +147,15 @@ def train_one_epoch_attr(
     attr_criterion=None,
     max_grad_norm: float = 0.0,
     freeze_bn: bool = False,
+    quality_weight: float = 0.0,
+    loss_w: Sequence[float] = (),
 ) -> float:
     """One local epoch over the attribute heads in ``present`` (masked loss).
 
     An attribute-only client gives the general head no signal; the server
-    reconciles those weights by masked aggregation. ``freeze_bn`` normalises with
+    reconciles those weights by masked aggregation. A positive ``quality_weight``
+    also trains the general heads (weighted by ``loss_w``) on the dataset's overall
+    quality verdict. ``freeze_bn`` normalises with
     the incoming BN statistics and leaves them untouched.
     """
     model.train(not freeze_bn)
@@ -163,9 +167,13 @@ def train_one_epoch_attr(
 
         optimizer.zero_grad()
         with _autocast(device):
-            attr_out = model(img_a, img_b, img_c)[-1]
+            *general, attr_out = model(img_a, img_b, img_c)
         attr_out = {name: value.float() for name, value in attr_out.items()}
         loss = masked_attribute_loss(attr_out, targets, present, attr_criterion)
+        if quality_weight > 0:
+            overall = batch["overall"].to(device, non_blocking=True)
+            loss = loss + quality_weight * overall_quality_loss(
+                [o.float() for o in general], overall, loss_w)
         loss.backward()
         if proximal_mu > 0 and global_params is not None:
             _add_proximal_grad(model, global_params, proximal_mu)
@@ -184,15 +192,19 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
 
     AUROC is threshold-free (the head's probability) and is reported only where the
     test set holds both classes for that attribute; the macros average over the
-    attributes that have each metric.
+    attributes that have each metric. ``overall/auroc`` scores the general head's
+    Good-over-Reject odds against the dataset's own overall verdict.
     """
     model.eval()
     probs = {a: [] for a in present}
     gts = {a: [] for a in present}
+    odds, verdicts = [], []
     for batch in loader:
         img_a, img_b, img_c = _attr_views(batch, device)
         with _autocast(device):
-            attr_out = model(img_a, img_b, img_c)[-1]
+            *general, attr_out = model(img_a, img_b, img_c)
+        odds.append(good_over_reject(general[4].float()).cpu())
+        verdicts.append(batch["overall"])
         attr = batch["attr"]
         for a in present:
             probs[a].append(attr_out[a].view(-1).float().cpu())
@@ -214,6 +226,11 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
         if len(np.unique(true)) == 2 and np.isfinite(score).all():
             out[f"attr/{a}/auroc"] = float(roc_auc_score(true, score))
             aurocs.append(out[f"attr/{a}/auroc"])
+    if odds:
+        score, true = torch.cat(odds).numpy(), torch.cat(verdicts).numpy()
+        rated = np.isfinite(true)
+        if len(np.unique(true[rated])) == 2 and np.isfinite(score[rated]).all():
+            out["overall/auroc"] = float(roc_auc_score(true[rated], score[rated]))
     if f1s:
         out["attr/macro_f1"] = float(np.mean(f1s))
     if baccs:
