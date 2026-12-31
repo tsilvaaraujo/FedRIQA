@@ -212,7 +212,8 @@ def _local_train_ddp(model, subset, cfg: RiqaConfig, proximal_mu: float, world_s
     # worker did not name (the attribute heads it may not carry, or never trains) stays
     # masked out.
     worker_mask = result["mask"]
-    mask = {name: worker_mask.get(name, False) for name, _ in model.named_parameters()}
+    mask = {name: worker_mask.get(name, False)
+            for name, _ in model.named_parameters(remove_duplicate=False)}
     return {"train_loss": float(result["train_loss"]), "num-examples": len(subset), "mask": mask}
 
 
@@ -288,21 +289,51 @@ def build_attr_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConf
     return trainloader, testloader
 
 
+def _shared_params(model: nn.Module) -> List[nn.Parameter]:
+    return [p for name, p in model.named_parameters() if not name.startswith("attr_heads.")]
+
+
+def make_attr_optimizer(model: nn.Module, cfg: RiqaConfig):
+    """The client optimiser with the shared parameters' lr scaled by ``attr_backbone_lr_scale``."""
+    optimizer = make_optimizer(model, cfg)
+    optimizer.param_groups[0]["params"] = list(model.attr_heads.parameters())
+    optimizer.add_param_group(
+        {"params": _shared_params(model), "lr": cfg.lr * cfg.attr_backbone_lr_scale})
+    return optimizer
+
+
 def local_train_attr(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float = 0.0) -> Dict:
-    """Run ``cfg.local_epochs`` of attribute-head training for this client's dataset."""
+    """Run ``cfg.local_epochs`` of attribute-head training for this client's dataset.
+
+    With ``cfg.attr_backbone_lr_scale == 0`` only the attribute heads train, and the
+    returned mask withholds the frozen weights and BN statistics from aggregation:
+    averaging in their stale values would pull the quality clients' update back.
+    """
     model.to(device)
     present = attributes_for(cfg.dataset)
-    optimizer = make_optimizer(model, cfg)
+    optimizer = make_attr_optimizer(model, cfg)
     global_params = [p.detach().clone() for p in model.parameters()] if proximal_mu > 0 else None
+    frozen = cfg.attr_backbone_lr_scale == 0
+    shared = _shared_params(model)
 
     last_loss = 0.0
-    for _ in range(max(cfg.local_epochs, 1)):
-        last_loss = train_one_epoch_attr(
-            model, trainloader, optimizer, device, present,
-            proximal_mu=proximal_mu, global_params=global_params,
-            max_grad_norm=cfg.max_grad_norm,
-        )
-    return {"train_loss": last_loss, "num-examples": len(trainloader.dataset)}
+    try:
+        for p in shared:
+            p.requires_grad_(not frozen)
+        for _ in range(max(cfg.local_epochs, 1)):
+            last_loss = train_one_epoch_attr(
+                model, trainloader, optimizer, device, present,
+                proximal_mu=proximal_mu, global_params=global_params,
+                max_grad_norm=cfg.max_grad_norm, freeze_bn=frozen,
+            )
+    finally:
+        for p in shared:  # the simulation reuses this model for the quality client
+            p.requires_grad_(True)
+
+    mask = trained_param_mask(model)
+    if frozen:
+        mask.update({name: False for name, _ in model.named_buffers(remove_duplicate=False)})
+    return {"train_loss": last_loss, "num-examples": len(trainloader.dataset), "mask": mask}
 
 
 def local_evaluate_attr(model, testloader, cfg: RiqaConfig, device) -> Dict:

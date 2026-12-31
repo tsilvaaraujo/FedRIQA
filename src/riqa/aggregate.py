@@ -30,8 +30,12 @@ def trained_param_mask(model) -> Dict[str, bool]:
     A head that got no loss signal (an attribute head the client does not
     annotate, or the general head on an attribute-only client) has ``grad is
     None`` and is reported False, so aggregation skips that client for it.
+
+    MCF-Net registers each branch under two names (``featureA`` and ``classA``), and
+    both are ``state_dict`` keys, so every alias is reported.
     """
-    return {name: p.grad is not None for name, p in model.named_parameters()}
+    return {name: p.grad is not None
+            for name, p in model.named_parameters(remove_duplicate=False)}
 
 
 def _weights(updates: List[dict], policy: str) -> List[float]:

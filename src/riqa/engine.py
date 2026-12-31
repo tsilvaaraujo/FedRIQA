@@ -145,13 +145,15 @@ def train_one_epoch_attr(
     global_params: Optional[Sequence[torch.Tensor]] = None,
     attr_criterion=None,
     max_grad_norm: float = 0.0,
+    freeze_bn: bool = False,
 ) -> float:
     """One local epoch over the attribute heads in ``present`` (masked loss).
 
     An attribute-only client gives the general head no signal; the server
-    reconciles those weights by masked aggregation.
+    reconciles those weights by masked aggregation. ``freeze_bn`` normalises with
+    the incoming BN statistics and leaves them untouched.
     """
-    model.train()
+    model.train(not freeze_bn)
     running = 0.0
     n_batches = 0
     for batch in loader:
