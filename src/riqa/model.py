@@ -118,9 +118,15 @@ class dense121_mcs_attr(dense121_mcs):
     ``forward`` returns the five MCF-Net heads (the general path, unchanged) plus a
     ``{attribute: (B, 1) probability}`` dict. Each head is a separate submodule, so
     it can be aggregated only over the clients that annotate that attribute.
+
+    With ``inform_decision`` the fused quality decision also reads the attribute
+    heads' probabilities: ``combine1`` takes the per-branch logits and the attribute
+    vector, so the "why" feeds the "what". The attribute vector is detached, so the
+    quality loss never trains the attribute heads; a general client still leaves them
+    gradient-free and masked aggregation keeps excluding them.
     """
 
-    def __init__(self, n_class, attributes, pretrained=True):
+    def __init__(self, n_class, attributes, pretrained=True, inform_decision=False):
         super().__init__(n_class, pretrained=pretrained)
         num_ftrs = self.densenet121.classifier.in_features
         self.attribute_names = list(attributes)
@@ -130,9 +136,34 @@ class dense121_mcs_attr(dense121_mcs):
                 for name in self.attribute_names
             }
         )
+        self.inform_decision = bool(inform_decision)
+        if self.inform_decision:
+            self.combine1 = nn.Sequential(
+                nn.Linear(n_class * 4 + len(self.attribute_names), n_class),
+                nn.Sigmoid(),
+            )
+
+    def _decision_from_attr(self, x1, y1, z1, combine_feat, attr):
+        """``combine3`` with ``combine1`` also reading the detached attribute vector."""
+        combine = self.combine2(combine_feat)
+        attr_vec = torch.cat([attr[name] for name in self.attribute_names], 1).detach()
+        combine3 = torch.cat(
+            (
+                x1.view(x1.size(0), -1),
+                y1.view(y1.size(0), -1),
+                z1.view(z1.size(0), -1),
+                combine.view(combine.size(0), -1),
+                attr_vec,
+            ),
+            1,
+        )
+        return combine, self.combine1(combine3)
 
     def forward(self, x, y, z):
         x1, y1, z1, combine_feat = self._branch_features(x, y, z)
-        combine, combine3 = self._general_heads(x1, y1, z1, combine_feat)
         attr = {name: head(combine_feat) for name, head in self.attr_heads.items()}
+        if self.inform_decision:
+            combine, combine3 = self._decision_from_attr(x1, y1, z1, combine_feat, attr)
+        else:
+            combine, combine3 = self._general_heads(x1, y1, z1, combine_feat)
         return x1, y1, z1, combine, combine3, attr
