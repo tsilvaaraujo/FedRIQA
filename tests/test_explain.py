@@ -1,5 +1,5 @@
 """The attribute-metrics reporting helpers (riqa.explain)."""
-from riqa.explain import attribute_rows, format_attribute_table
+from riqa.explain import attribute_rows, format_attribute_table, format_fire_rate_table
 
 METRICS = {
     "round": 2,
@@ -45,3 +45,15 @@ def test_format_table_marks_missing_metric_and_aligns():
 
 def test_format_table_empty_when_no_attribute_metrics():
     assert format_attribute_table({"EyeQ/kappa": 0.7, "round": 1}) == ""
+
+
+def test_fire_rate_table_marks_unpredicted_class():
+    table = format_fire_rate_table({
+        "EyeQ/fidelity/fire_rate/clarity/good": 0.05,
+        "EyeQ/fidelity/fire_rate/clarity/reject": 0.8,
+        "EyeQ/fidelity/good_silence": 0.9,
+    })
+    header, row = table.splitlines()
+    assert header.split() == ["dataset", "attribute", "fires|good", "fires|usable", "fires|reject"]
+    assert row.split() == ["EyeQ", "clarity", "0.050", "-", "0.800"]
+    assert format_fire_rate_table(METRICS) == ""

@@ -77,6 +77,12 @@ def attribute_mask(dataset: str) -> List[bool]:
     return [a in present for a in ATTRIBUTES]
 
 
+def annotated_attributes(datasets: Sequence[str]) -> List[str]:
+    """Attributes annotated by at least one of ``datasets``: the heads that get trained."""
+    present = {a for d in datasets for a in attributes_for(d)}
+    return [a for a in ATTRIBUTES if a in present]
+
+
 def shared_attributes(datasets: Sequence[str]) -> List[str]:
     """Attributes annotated by more than one of ``datasets`` (candidates for a shared head)."""
     counts = Counter(a for d in datasets for a in attributes_for(d))

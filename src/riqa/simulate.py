@@ -25,6 +25,7 @@ import os
 import time
 from collections import OrderedDict
 from dataclasses import fields, replace
+from functools import partial
 
 import numpy as np
 import torch
@@ -41,7 +42,7 @@ from .config import RiqaConfig
 from .energy import measure_energy
 from .data import iid_partition, load_split, train_val_split
 from .repro import seed_everything, seed_worker, seeded_generator, write_run_record
-from .taxonomy import attributes_for
+from .taxonomy import annotated_attributes, attributes_for
 
 
 def _is_attr(cfg: RiqaConfig) -> bool:
@@ -155,6 +156,11 @@ def _snapshot(model) -> "OrderedDict[str, torch.Tensor]":
     return OrderedDict((k, v.detach().cpu().clone()) for k, v in model.state_dict().items())
 
 
+def _save_checkpoint(model, path: str) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    torch.save(model.state_dict(), path)
+
+
 _SERVER_METHODS = {"fedavgm": "momentum", "fedadam": "adam"}
 
 
@@ -193,8 +199,12 @@ def round_lr(cfg: RiqaConfig, rnd: int, rounds: int) -> float:
     raise ValueError(f"unknown round_schedule {cfg.round_schedule!r}; known: none, cosine")
 
 
-def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0, aggregator=None):
-    """Run ``rounds`` of federated training; returns the final-round metrics."""
+def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0, aggregator=None,
+        checkpoint: str = None):
+    """Run ``rounds`` of federated training; returns the final-round metrics.
+
+    ``checkpoint`` is where to save the final global model.
+    """
     seed_everything(cfg.seed)
     engine.set_amp(cfg.amp)
     if aggregator is None:
@@ -245,6 +255,8 @@ def run(cfg: RiqaConfig, num_clients: int, rounds: int, proximal_mu: float = 0.0
         _log_round(val_metrics, attr)
         history.append(val_metrics)
 
+    if checkpoint:
+        _save_checkpoint(global_model, checkpoint)
     test_metrics = {"round": rounds}
     if test_loader is not None:
         test_metrics.update(local_eval(global_model, test_loader, cfg, device))
@@ -294,7 +306,7 @@ def _carve_train_val_test(cfg: RiqaConfig):
     return train_ds, val_ds, test_ds
 
 
-def _client_runtime(client_cfg: RiqaConfig):
+def _client_runtime(client_cfg: RiqaConfig, annotated=()):
     attr = _is_attr(client_cfg)
     test_full = _load_test(client_cfg)
     if test_full is not None:
@@ -314,19 +326,22 @@ def _client_runtime(client_cfg: RiqaConfig):
         "test_loader": _loader(test_ds, client_cfg, shuffle=False, seed=client_cfg.seed)
         if test_ds is not None else None,
         "local_train": fed.local_train_attr if attr else fed.local_train,
-        "local_eval": fed.local_evaluate_attr if attr else fed.local_evaluate,
+        "local_eval": fed.local_evaluate_attr if attr
+        else partial(fed.local_evaluate, attributes=annotated),
         "batch_loss": batch_loss,
     }
 
 
 def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float = 0.0,
-                   aggregator=None, model=None):
+                   aggregator=None, model=None, checkpoint: str = None):
     """Federated training with one dataset per client on a shared attribute model.
 
     Every client trains the same ``dense121_mcs_attr`` but only the heads it has
     labels for (EyeQ the general head, each attribute client its annotated heads),
     so masked aggregation combines each head over just its annotators and the
     backbone over all. Returns the final-round metrics, keyed by dataset.
+    ``checkpoint`` is where to save the final global model, so a metric can be
+    recomputed later without retraining.
     """
     seed_everything(cfg.seed)
     engine.set_amp(cfg.amp)
@@ -336,9 +351,10 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
 
     global_model = (model if model is not None else fed.build_model_attr(cfg)).to(device)
     local_model = copy.deepcopy(global_model)
-    clients = [_client_runtime(cc) for cc in client_cfgs]
+    datasets = [cc.dataset for cc in client_cfgs]
+    annotated = annotated_attributes(datasets)
+    clients = [_client_runtime(cc, annotated) for cc in client_cfgs]
     num_clients = len(clients)
-    datasets = [c["cfg"].dataset for c in clients]
 
     history = []
     for rnd in range(rounds):
@@ -370,6 +386,8 @@ def run_federation(cfg: RiqaConfig, client_cfgs, rounds: int, proximal_mu: float
         print(f"[time] round {rnd + 1}: {time.perf_counter() - round_start:.0f}s", flush=True)
         history.append(val_metrics)
 
+    if checkpoint:
+        _save_checkpoint(global_model, checkpoint)
     test_metrics = _evaluate_clients(clients, "test_loader", global_model, device, rounds)
     _log_federation(test_metrics, "final (test)", datasets)
     return test_metrics, history
@@ -446,7 +464,7 @@ def parse_args(argv=None):
                    help="fraction of each client's training data held out for per-round validation")
     p.add_argument("--amp", dest="amp", action="store_true",
                    help="enable bf16 autocast over the forward passes (GPU only)")
-    p.add_argument("--record", default=None, help="write a JSON run record to this path")
+    p.add_argument("--record", default=None, help="write a JSON run record to this path, and the final model next to it (.pth)")
     return p.parse_args(argv)
 
 
@@ -467,6 +485,7 @@ def main(argv=None):
     )
     masked = args.ablation != "unmasked"
     policy = args.weighting.replace("-", "_")
+    checkpoint = os.path.splitext(args.record)[0] + ".pth" if args.record else None
     energy_dir = os.path.splitext(args.record)[0] + "_energy" if args.record else "."
     with measure_energy(energy_dir) as energy_result:
         if args.federation:
@@ -478,15 +497,19 @@ def main(argv=None):
             proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
             aggregator = make_aggregator(args.algo, cfg, policy=policy, masked=masked)
             metrics, history = run_federation(cfg, client_cfgs, rounds=args.rounds,
-                                              proximal_mu=proximal_mu, aggregator=aggregator)
-            extra = {"algo": args.algo, "datasets": [c.dataset for c in client_cfgs],
+                                              proximal_mu=proximal_mu, aggregator=aggregator,
+                                              checkpoint=checkpoint)
+            datasets = [c.dataset for c in client_cfgs]
+            extra = {"algo": args.algo, "datasets": datasets,
+                     "annotated_attributes": annotated_attributes(datasets),
                      "ablation": args.ablation, "weighting": args.weighting,
                      "attr_inform_decision": args.attr_inform_decision}
         else:
             proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
             aggregator = make_aggregator(args.algo, cfg, policy=policy, masked=masked)
             metrics, history = run(cfg, num_clients=args.clients, rounds=args.rounds,
-                                   proximal_mu=proximal_mu, aggregator=aggregator)
+                                   proximal_mu=proximal_mu, aggregator=aggregator,
+                                   checkpoint=checkpoint)
             extra = {"algo": args.algo, "clients": args.clients,
                      "ablation": args.ablation, "weighting": args.weighting}
     extra["val_history"] = history
@@ -494,9 +517,9 @@ def main(argv=None):
         extra["energy"] = energy_result
     if args.record:
         write_run_record(args.record, cfg, metrics, extra=extra)
-    table = explain.format_attribute_table(metrics)
-    if table:
-        print(table, flush=True)
+    for table in (explain.format_attribute_table(metrics), explain.format_fire_rate_table(metrics)):
+        if table:
+            print(table, flush=True)
     return metrics
 
 

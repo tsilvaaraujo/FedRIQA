@@ -12,6 +12,7 @@ import torch
 from sklearn.metrics import balanced_accuracy_score, f1_score, roc_auc_score
 
 from . import taxonomy as tax
+from .config import LABEL_IDX
 from .loss import masked_attribute_loss, mcf_loss
 
 _AMP = {"enabled": False, "dtype": torch.bfloat16}
@@ -223,42 +224,57 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
 
 
 @torch.no_grad()
-def evaluate_fidelity(model, loader, device, attributes=None, reject_index: int = 2,
+def evaluate_fidelity(model, loader, device, attributes: Sequence[str], reject_index: int = 2,
                       good_index: int = 0, threshold: float = 0.5) -> Dict[str, float]:
     """Consistency between the general head's decision and the attribute heads.
 
+    ``attributes`` are the heads some client actually trained. A head nobody annotates
+    keeps its random init and fires arbitrarily, so it must not count as a reason; with
+    no trained head there is no explanation to measure and the result is empty.
+
     ``reject_coverage``: of the images the general head rejects, the fraction where at
     least one attribute head flags a problem, so a reject comes with a reason.
-    ``good_silence``: of the images it calls Good, the fraction with no attribute
-    flagged. Needs the attribute model (dense121_mcs_attr) and a general-head loader.
+    ``good_silence``: of the images it calls Good, the fraction with no attribute flagged.
+    ``reject_auroc``: how well the highest attribute probability separates the images it
+    rejects from those it calls Good, free of the threshold.
+    ``fire_rate/{attribute}/{class}``: how often each head flags the images of each
+    predicted class, which exposes a head that always or never fires.
     """
+    attributes = list(attributes)
+    if not attributes:
+        return {}
     model.eval()
-    if attributes is None:
-        attributes = list(model.attr_heads.keys())
-    n_reject = covered = n_good = silent = 0
+    decisions, scores = [], []
     for img_a, img_b, img_c, _ in loader:
         img_a = img_a.to(device, non_blocking=True)
         img_b = img_b.to(device, non_blocking=True)
         img_c = img_c.to(device, non_blocking=True)
         with _autocast(device):
             outputs = model(img_a, img_b, img_c)
-        decision = outputs[4].argmax(dim=1)
-        attr = outputs[-1]
-        flagged = torch.zeros_like(decision, dtype=torch.bool)
-        for a in attributes:
-            flagged |= attr[a].view(-1) >= threshold
-        reject = decision == reject_index
-        good = decision == good_index
-        n_reject += int(reject.sum())
-        covered += int((reject & flagged).sum())
-        n_good += int(good.sum())
-        silent += int((good & ~flagged).sum())
+        decisions.append(outputs[4].argmax(dim=1).cpu())
+        scores.append(torch.stack([outputs[-1][a].view(-1).float().cpu() for a in attributes], dim=1))
+    if not decisions:
+        return {}
+    decision = torch.cat(decisions).numpy()
+    score = torch.cat(scores).numpy()
+    fired = score >= threshold
+    flagged = fired.any(axis=1)
+    good, reject = decision == good_index, decision == reject_index
 
     out: Dict[str, float] = {}
-    if n_reject:
-        out["fidelity/reject_coverage"] = covered / n_reject
-    if n_good:
-        out["fidelity/good_silence"] = silent / n_good
+    if reject.any():
+        out["fidelity/reject_coverage"] = float(flagged[reject].mean())
+    if good.any():
+        out["fidelity/good_silence"] = float((~flagged[good]).mean())
+    if good.any() and reject.any() and np.isfinite(score).all():
+        extremes = good | reject
+        out["fidelity/reject_auroc"] = float(
+            roc_auc_score(reject[extremes], score[extremes].max(axis=1)))
+    for index, label in enumerate(LABEL_IDX):
+        predicted = decision == index
+        if predicted.any():
+            for i, name in enumerate(attributes):
+                out[f"fidelity/fire_rate/{name}/{label.lower()}"] = float(fired[predicted, i].mean())
     return out
 
 
