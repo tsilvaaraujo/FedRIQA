@@ -45,7 +45,7 @@ def test_deepdrid_rows_binarise_and_skip_missing(tmp_path):
         {"image_id": "bad", "Clarity": 4, "Field definition": 4, "Artifact": 6},
         {"image_id": "gone", "Clarity": 10, "Field definition": 8, "Artifact": 0},  # no PNG
     ])
-    paths, targets = deepdrid_rows(frame, str(img))
+    paths, targets, _ = deepdrid_rows(frame, str(img))
     assert len(paths) == 2  # 'gone' skipped
     assert targets[0] == {"artifact": 0, "clarity": 0, "field": 0}
     assert targets[1] == {"artifact": 1, "clarity": 1, "field": 1}
@@ -67,7 +67,7 @@ def test_mshf_rows_invert_and_skip_sheets_and_empty_names(tmp_path):
         ]),
         "DR-ZJU": pd.DataFrame([{"image name": "z", "gold standard": 1}]),  # no attr columns -> skipped
     }
-    paths, targets = mshf_rows(frames, str(img))
+    paths, targets, _ = mshf_rows(frames, str(img))
     assert len(paths) == 2
     assert targets[0] == {"illumination": 0, "contrast": 0, "clarity": 0}  # good -> ok
     assert targets[1] == {"illumination": 1, "contrast": 1, "clarity": 1}  # bad -> problem
@@ -110,3 +110,18 @@ def test_attribute_dataset_collates_in_a_dataloader(tmp_path):
     assert batch["attr_mask"].shape == (2, 6)
     assert batch["general"].shape == (2, 3)
     assert batch["rgb"].shape[0] == 2
+
+
+def test_overall_verdict_keeps_adequate_polarity_and_marks_missing(tmp_path):
+    for name in ("a", "b"):
+        _png(tmp_path / f"{name}.png")
+    scores = {"Clarity": 10, "Field definition": 8, "Artifact": 0}
+    deepdrid = pd.DataFrame([{"image_id": "a", **scores, "Overall quality": 1},
+                             {"image_id": "b", **scores, "Overall quality": 0}])
+    assert deepdrid_rows(deepdrid, str(tmp_path))[2] == [1.0, 0.0]
+    mshf = pd.DataFrame([{"image name": "a", "illumination": 1, "contrast": 1, "clarity": 1, "Overall": 1},
+                         {"image name": "b", "illumination": 0, "contrast": 0, "clarity": 1, "Overall": 0}])
+    assert mshf_rows({"s": mshf}, str(tmp_path))[2] == [1.0, 0.0]
+
+    unrated = deepdrid_rows(deepdrid.drop(columns="Overall quality"), str(tmp_path))[2]
+    assert np.isnan(unrated).all()

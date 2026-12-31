@@ -1,4 +1,6 @@
 """Training/eval integration for the attribute heads (dense121_mcs_attr)."""
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -35,6 +37,7 @@ def deepdrid_dir(tmp_path):
             "Clarity": 4 if bad else 10,            # <=4 problem
             "Field definition": 4 if bad else 8,    # <=4 problem
             "Artifact": 6 if bad else 0,            # >=6 problem
+            "Overall quality": 0 if bad else 1,
         })
     csv = tmp_path / "deepdrid.csv"
     pd.DataFrame(rows).to_csv(csv, index=False)
@@ -91,6 +94,22 @@ def test_evaluate_attr_reports_per_attribute(deepdrid_dir):
     for key, value in metrics.items():
         if "auroc" in key:
             assert 0.0 <= value <= 1.0
+
+
+def test_quality_weight_brings_general_heads_into_the_client_mask(deepdrid_dir):
+    for weight, trained in ((0.0, False), (1.0, True)):
+        cfg = replace(_attr_cfg(deepdrid_dir), attr_quality_weight=weight)
+        model = F.build_model_attr(cfg)
+        trainloader, testloader = F.build_attr_dataloaders(0, 1, cfg)
+        mask = F.local_train_attr(model, trainloader, cfg, "cpu")["mask"]
+        assert mask["combine1.0.weight"] is trained and mask["combine2.0.weight"] is trained
+        assert mask["attr_heads.clarity.0.weight"] and not mask["attr_heads.focus.0.weight"]
+        assert 0.0 <= F.local_evaluate_attr(model, testloader, cfg, "cpu")["overall/auroc"] <= 1.0
+
+
+def test_quality_weight_rejects_frozen_backbone():
+    with pytest.raises(ValueError):
+        RiqaConfig(attr_quality_weight=1.0, attr_backbone_lr_scale=0.0)
 
 
 def test_federated_attr_roundtrip_with_fedprox(deepdrid_dir):

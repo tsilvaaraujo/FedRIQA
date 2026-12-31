@@ -25,6 +25,9 @@ SOURCE_COLUMNS: Dict[str, Dict[str, str]] = {
     "BRSET": {},
 }
 
+# Binary overall-quality column, 1 = adequate in both datasets.
+OVERALL_COLUMNS: Dict[str, str] = {"DeepDRiD": "Overall quality", "MSHF": "Overall"}
+
 # Ordinal attribute scores binarised to a problem flag (1 = problem), per each
 # dataset's own scoring rubric. "ge"/"le" n: problem when score >= / <= n.
 # DeepDRiD scores on {1,4,6,8,10} (artifact also 0); the cut is the gradability
