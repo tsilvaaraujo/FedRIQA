@@ -204,10 +204,15 @@ Metrics come back keyed by dataset (`EyeQ/kappa`, `DeepDRiD/attr/clarity/auroc`,
 where the test set has both classes), balanced accuracy, F1 and accuracy, plus the
 macros over the client's annotated attributes. The run prints a per-dataset table of
 these; `riqa.explain.format_attribute_table` renders the same table from a run
-record. The general (EyeQ) client also reports decision-explanation fidelity
-(`EyeQ/fidelity/reject_coverage`, the fraction of rejected images where an attribute
-head flags a problem, and `EyeQ/fidelity/good_silence`, the fraction of Good images
-with none flagged). `--clients` and `--dataset` are ignored in this mode. Every
+record. The general (EyeQ) client also reports how consistent its decision is with the
+attribute heads: `EyeQ/fidelity/reject_coverage`, the fraction of rejected images where
+an attribute head flags a problem; `EyeQ/fidelity/good_silence`, the fraction of Good
+images with none flagged; `EyeQ/fidelity/reject_auroc`, how well the highest attribute
+probability separates Reject from Good without a threshold; and
+`EyeQ/fidelity/fire_rate/{attribute}/{class}`, how often each head fires per predicted
+class. Only attributes some client annotates count, so `--ablation no-attr` reports
+none of these. `--record` also saves the final model next to the JSON (`.pth`), so a
+metric can be recomputed without retraining. `--clients` and `--dataset` are ignored in this mode. Every
 aggregator works here.
 
 `--ablation no-attr` drops the attribute clients and trains the general head

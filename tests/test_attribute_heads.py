@@ -16,6 +16,10 @@ def test_taxonomy_attributes_and_masks():
 
     assert tax.attribute_mask("MSHF") == [False, True, True, True, False, False]
 
+    assert tax.annotated_attributes(["EyeQ", "DeepDRiD", "MSHF"]) == [
+        "illumination", "contrast", "clarity", "field", "artifact"]
+    assert tax.annotated_attributes(["EyeQ"]) == []
+
     shared = tax.shared_attributes(["DeepDRiD", "MSHF"])
     assert "clarity" in shared        # in both
     assert "contrast" not in shared   # MSHF only

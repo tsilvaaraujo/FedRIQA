@@ -6,7 +6,7 @@ with the same state_dict<->numpy convention as the benchmark's
 ``task.get_model_params`` / ``set_model_params``, so FedAvg/FedProx sees MCF-Net
 tensors in a stable order.
 """
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 import torch
@@ -217,8 +217,12 @@ def _local_train_ddp(model, subset, cfg: RiqaConfig, proximal_mu: float, world_s
     return {"train_loss": float(result["train_loss"]), "num-examples": len(subset), "mask": mask}
 
 
-def local_evaluate(model, testloader, cfg: RiqaConfig, device) -> Dict:
-    """Evaluate the fused head; return loss, accuracy, kappa and Usable-F1."""
+def local_evaluate(model, testloader, cfg: RiqaConfig, device, attributes: Sequence[str] = ()) -> Dict:
+    """Evaluate the fused head; return loss, accuracy, kappa and Usable-F1.
+
+    ``attributes`` names the attribute heads the federation trains; when given, the
+    decision-explanation consistency over those heads is reported too.
+    """
     model.to(device)
     criterion = nn.BCELoss(reduction="mean")
     loss, pred_probs, gt = evaluate(model, testloader, criterion, cfg.loss_w, device)
@@ -233,8 +237,7 @@ def local_evaluate(model, testloader, cfg: RiqaConfig, device) -> Dict:
             report = compute_metric(gt, pred_probs, target_names=cfg.label_idx)
             out["kappa"] = float(report["Kappa"])
             out["usable_f1"] = float(report["F1"][1].item())  # index 1 == Usable
-    if hasattr(model, "attr_heads"):
-        out.update(evaluate_fidelity(model, testloader, device))
+    out.update(evaluate_fidelity(model, testloader, device, attributes))
     return out
 
 

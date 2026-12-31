@@ -81,6 +81,34 @@ def test_federation_reports_per_dataset_metrics(eyeq_dir, deepdrid_dir):
     assert "DeepDRiD/attr/macro_f1" in metrics
 
 
+def test_recorded_run_saves_model_and_scores_only_annotated_heads(tmp_path, eyeq_dir, deepdrid_dir):
+    small = {"batch_size": 2, "crop_size": CROP, "num_workers": 0,
+             "momentum": 0.0, "nesterov": False, "max_grad_norm": 1.0}
+    spec = [{"dataset": "EyeQ", **eyeq_dir, **small},
+            {"dataset": "DeepDRiD", "attr_train_labels": deepdrid_dir["csv"],
+             "attr_train_images_dir": deepdrid_dir["images"], **small}]
+    federation = tmp_path / "fed.json"
+    federation.write_text(json.dumps(spec))
+    record = tmp_path / "out" / "run.lr0.1.json"
+
+    metrics = simulate.main(["--federation", str(federation), "--rounds", "1", "--lr", "0.001",
+                             "--no-pretrained", "--record", str(record)])
+
+    scored = {k.split("/")[3] for k in metrics if "fire_rate" in k}
+    assert scored == {"clarity", "field", "artifact"}
+    saved_record = json.loads(record.read_text())
+    assert saved_record["annotated_attributes"] == ["clarity", "field", "artifact"]
+
+    cfg = replace(RiqaConfig(pretrained=False), **spec[0])
+    model = F.build_model_attr(cfg)
+    model.load_state_dict(torch.load(tmp_path / "out" / "run.lr0.1.pth", weights_only=True))
+    loader = simulate._client_runtime(cfg)["test_loader"]
+    again = F.local_evaluate(model, loader, cfg, "cpu", attributes=saved_record["annotated_attributes"])
+    assert again["test_logloss"] == pytest.approx(metrics["EyeQ/test_logloss"])
+    assert {k: v for k, v in again.items() if "fidelity" in k} == {
+        k[len("EyeQ/"):]: v for k, v in metrics.items() if "fidelity" in k}
+
+
 def test_federation_masks_unannotated_heads(eyeq_dir, deepdrid_dir):
     base, clients = _federation(eyeq_dir, deepdrid_dir)
     seed_everything(base.seed)  # same stable init the model=None path builds after seeding
@@ -218,6 +246,7 @@ def test_no_attr_ablation_trains_general_only(eyeq_dir, deepdrid_dir):
     metrics, _ = simulate.run_federation(base, simulate.drop_attribute_clients(clients), rounds=1)
     assert any(k.startswith("EyeQ/") for k in metrics)
     assert not any(k.startswith("DeepDRiD/") for k in metrics)
+    assert not any("fidelity" in k for k in metrics)  # no trained head, no explanation
 
 
 def test_federation_is_deterministic(eyeq_dir, deepdrid_dir):
