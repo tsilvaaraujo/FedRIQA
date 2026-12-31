@@ -65,6 +65,7 @@ if [[ "${task}" == "federation" ]]; then
     [[ "${ABLATION}" == "none" ]] || tag="${tag}_${ABLATION//-/}"
     [[ "${WEIGHTING}" == "proportional" ]] || tag="${tag}_${WEIGHTING//-/}"
     [[ "${INFORM_DECISION}" == "1" ]] && tag="${tag}_attrinform"
+    [[ "${ATTR_BACKBONE_LR_SCALE}" == "1" ]] || tag="${tag}_bblr${ATTR_BACKBONE_LR_SCALE}"
     tag="${tag}$(recipe_tag)"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
@@ -72,6 +73,7 @@ if [[ "${task}" == "federation" ]]; then
         ${gpu[@]+"${gpu[@]}"} "${binds[@]}" ${envs[@]+"${envs[@]}"} "${RIQA_SIF}" \
         -m riqa.simulate --federation "${FEDERATION_FILE}" --algo "${algo}" --rounds "${rounds}" \
         --seed "${seed}" --ablation "${ABLATION}" --weighting "${WEIGHTING}" \
+        --attr-backbone-lr-scale "${ATTR_BACKBONE_LR_SCALE}" \
         --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
         ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} ${inform[@]+"${inform[@]}"} \

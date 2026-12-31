@@ -61,6 +61,10 @@ class RiqaConfig:
     # probabilities (combine1 input grows by one per attribute), so the "why"
     # feeds the "what" while the attribute heads stay masked on general clients.
     attr_inform_decision: bool = False
+    # Local lr multiplier for everything but the attribute heads on an attribute
+    # client. 1 trains it like the heads; 0 freezes it and leaves the shared backbone
+    # (weights and BN statistics) to the quality clients.
+    attr_backbone_lr_scale: float = 1.0
     attr_train_labels: Optional[str] = None       # DeepDRiD CSV or MSHF xlsx
     attr_train_images_dir: Optional[str] = None
     attr_test_labels: Optional[str] = None

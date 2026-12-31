@@ -96,6 +96,54 @@ def test_federation_masks_unannotated_heads(eyeq_dir, deepdrid_dir):
     assert not torch.equal(model.attr_heads["clarity"][0].weight, clarity0)
 
 
+def test_attr_optimizer_scales_only_the_shared_lr():
+    cfg = RiqaConfig(pretrained=False, lr=0.01, attr_backbone_lr_scale=0.1)
+    model = F.build_model_attr(cfg)
+    lr_of = {id(p): g["lr"] for g in F.make_attr_optimizer(model, cfg).param_groups for p in g["params"]}
+    assert len(lr_of) == len(list(model.parameters()))
+    for name, p in model.named_parameters():
+        assert lr_of[id(p)] == pytest.approx(0.01 if name.startswith("attr_heads.") else 0.001)
+
+
+def test_frozen_backbone_client_only_contributes_its_heads(eyeq_dir, deepdrid_dir):
+    base, clients = _federation(eyeq_dir, deepdrid_dir)
+    cfg = replace(clients[1], attr_backbone_lr_scale=0.0)
+    model = F.build_model_attr(cfg)
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    loader = simulate._client_runtime(cfg)["val_loader"]
+
+    mask = F.local_train_attr(model, loader, cfg, "cpu")["mask"]
+
+    changed = {k for k, v in model.state_dict().items() if not torch.equal(v, before[k])}
+    trained = {k for k, on in mask.items() if on}
+    annotated = {f"attr_heads.{a}.0.{p}" for a in ("artifact", "clarity", "field") for p in ("weight", "bias")}
+    assert trained == annotated
+    assert changed and changed <= annotated
+    assert set(mask) == set(model.state_dict())  # BN statistics are withheld too
+    assert all(p.requires_grad for p in model.parameters())
+
+
+def test_frozen_backbone_federation_takes_backbone_from_quality_client(
+        eyeq_dir, deepdrid_dir, monkeypatch):
+    base, clients = _federation(eyeq_dir, deepdrid_dir)
+    clients = [replace(c, attr_backbone_lr_scale=0.0) for c in clients]
+    seen = {}
+    real_local_train = F.local_train
+
+    def recording_local_train(m, *args, **kwargs):
+        stats = real_local_train(m, *args, **kwargs)
+        seen.update({k: v.clone() for k, v in m.state_dict().items()})
+        return stats
+
+    monkeypatch.setattr(F, "local_train", recording_local_train)
+    model = F.build_model_attr(base)
+    simulate.run_federation(base, clients, rounds=1, model=model)
+
+    for key, value in model.state_dict().items():
+        if value.is_floating_point() and not key.startswith("attr_heads."):
+            assert torch.equal(value, seen[key]), key
+
+
 def test_general_worker_model_matches_informed_shape():
     # The DDP general worker must build the same combine1 the shared model aggregates,
     # or the attribute-informed decision's weights would not line up on the server.

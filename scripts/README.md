@@ -92,7 +92,9 @@ alone). The second run tags its records `_noattr`, so both land side by side und
 masking ablation (every head averaged over every client), tagged `_unmasked`.
 `WEIGHTING=domain-balanced` weighs each dataset equally instead of by sample count,
 tagged `_domainbalanced`; both default off and each tags its records so runs land
-side by side.
+side by side. `ATTR_BACKBONE_LR_SCALE=X` multiplies the shared backbone's learning
+rate on the attribute clients only, tagged `_bblrX`; `0` freezes it there, so the
+quality clients alone train the backbone and its BN statistics.
 
 Training-recipe knobs for the federated runs: `CLASS_WEIGHTED=1` weights the quality
 loss by inverse class frequency (handles the rare Reject class), tagged `_cw`;

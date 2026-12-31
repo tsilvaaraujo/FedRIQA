@@ -422,6 +422,9 @@ def parse_args(argv=None):
     p.add_argument("--attr-inform-decision", dest="attr_inform_decision", action="store_true",
                    help="the fused quality decision reads the attribute heads' detached "
                         "probabilities, so the 'why' feeds the 'what' (heterogeneous runs only)")
+    p.add_argument("--attr-backbone-lr-scale", type=float, default=RiqaConfig.attr_backbone_lr_scale,
+                   help="local lr multiplier for the shared backbone on attribute clients; "
+                        "0 freezes it there, so only the quality clients train it")
     p.add_argument("--round-schedule", choices=["none", "cosine"], default="none",
                    help="decay the local learning rate across rounds (none keeps it flat)")
     p.add_argument("--round-warmup", type=int, default=0,
@@ -455,6 +458,7 @@ def main(argv=None):
         batch_size=args.batch_size, local_epochs=args.local_epochs, seed=args.seed,
         num_gpus=args.num_gpus, val_frac=args.val_frac, amp=args.amp,
         class_weighted=args.class_weighted, attr_inform_decision=args.attr_inform_decision,
+        attr_backbone_lr_scale=args.attr_backbone_lr_scale,
         round_schedule=args.round_schedule, round_warmup=args.round_warmup,
         server_lr=args.server_lr, server_momentum=args.server_momentum,
         server_beta1=args.server_beta1, server_beta2=args.server_beta2, server_tau=args.server_tau,
