@@ -42,6 +42,9 @@ recipe=(--round-schedule "${ROUND_SCHEDULE}" --round-warmup "${ROUND_WARMUP}")
 cw=()
 [[ "${CLASS_WEIGHTED}" == "1" ]] && cw=(--class-weighted)
 
+inform=()
+[[ "${INFORM_DECISION}" == "1" ]] && inform=(--attr-inform-decision)
+
 recipe_tag() {
     local t=""
     [[ "${ROUND_SCHEDULE}" == "none" ]] || t="${t}_rs${ROUND_SCHEDULE}w${ROUND_WARMUP}"
@@ -61,6 +64,7 @@ if [[ "${task}" == "federation" ]]; then
     [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
     [[ "${ABLATION}" == "none" ]] || tag="${tag}_${ABLATION//-/}"
     [[ "${WEIGHTING}" == "proportional" ]] || tag="${tag}_${WEIGHTING//-/}"
+    [[ "${INFORM_DECISION}" == "1" ]] && tag="${tag}_attrinform"
     tag="${tag}$(recipe_tag)"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
@@ -70,7 +74,7 @@ if [[ "${task}" == "federation" ]]; then
         --seed "${seed}" --ablation "${ABLATION}" --weighting "${WEIGHTING}" \
         --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
-        ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} \
+        ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} ${inform[@]+"${inform[@]}"} \
         ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
     tag="${dataset}_${algo}_c${clients}_r${rounds}_b${BATCH_SIZE}_lr${LR}_le${LOCAL_EPOCHS}_s${seed}"
