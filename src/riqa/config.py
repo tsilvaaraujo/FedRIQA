@@ -57,6 +57,10 @@ class RiqaConfig:
     # --- attribute client (DeepDRiD / MSHF ...); EyeQ keeps the general head ---
     dataset: str = "EyeQ"
     attr_weight: float = 1.0
+    # When set, the fused quality decision reads the attribute heads' detached
+    # probabilities (combine1 input grows by one per attribute), so the "why"
+    # feeds the "what" while the attribute heads stay masked on general clients.
+    attr_inform_decision: bool = False
     attr_train_labels: Optional[str] = None       # DeepDRiD CSV or MSHF xlsx
     attr_train_images_dir: Optional[str] = None
     attr_test_labels: Optional[str] = None
