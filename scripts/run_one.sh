@@ -42,9 +42,6 @@ recipe=(--round-schedule "${ROUND_SCHEDULE}" --round-warmup "${ROUND_WARMUP}")
 cw=()
 [[ "${CLASS_WEIGHTED}" == "1" ]] && cw=(--class-weighted)
 
-inform=()
-[[ "${INFORM_DECISION}" == "1" ]] && inform=(--attr-inform-decision)
-
 local_bn=()
 [[ "${LOCAL_BN_STATS}" == "1" ]] && local_bn=(--local-bn-stats)
 
@@ -67,10 +64,8 @@ if [[ "${task}" == "federation" ]]; then
     [[ "${AMP}" == "1" ]] && tag="${tag}_amp"
     [[ "${ABLATION}" == "none" ]] || tag="${tag}_${ABLATION//-/}"
     [[ "${WEIGHTING}" == "proportional" ]] || tag="${tag}_${WEIGHTING//-/}"
-    [[ "${INFORM_DECISION}" == "1" ]] && tag="${tag}_attrinform"
     [[ "${ATTR_BACKBONE_LR_SCALE}" == "1" ]] || tag="${tag}_bblr${ATTR_BACKBONE_LR_SCALE}"
     [[ "${LOCAL_BN_STATS}" == "1" ]] && tag="${tag}_localbn"
-    [[ "${ATTR_QUALITY_WEIGHT}" == "0" ]] || tag="${tag}_aq${ATTR_QUALITY_WEIGHT}"
     tag="${tag}$(recipe_tag)"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
@@ -79,10 +74,9 @@ if [[ "${task}" == "federation" ]]; then
         -m riqa.simulate --federation "${FEDERATION_FILE}" --algo "${algo}" --rounds "${rounds}" \
         --seed "${seed}" --ablation "${ABLATION}" --weighting "${WEIGHTING}" \
         --attr-backbone-lr-scale "${ATTR_BACKBONE_LR_SCALE}" \
-        --attr-quality-weight "${ATTR_QUALITY_WEIGHT}" \
         --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
-        ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} ${inform[@]+"${inform[@]}"} ${local_bn[@]+"${local_bn[@]}"} \
+        ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} ${local_bn[@]+"${local_bn[@]}"} \
         ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
     tag="${dataset}_${algo}_c${clients}_r${rounds}_b${BATCH_SIZE}_lr${LR}_le${LOCAL_EPOCHS}_s${seed}"

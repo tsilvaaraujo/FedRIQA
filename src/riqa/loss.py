@@ -81,26 +81,6 @@ def good_over_reject(head: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:
     return (good + eps) / (good + reject + 2 * eps)
 
 
-def overall_quality_loss(outputs: Sequence[torch.Tensor], overall: torch.Tensor,
-                         loss_w: Sequence[float]) -> torch.Tensor:
-    """Supervise the general heads with a binary adequate/inadequate verdict.
-
-    Datasets draw that line at different points inside EyeQ's Usable class (DeepDRiD
-    calls half its images inadequate), so the verdict cannot be mapped to a class. It
-    does order Good against Reject, which is all this loss asks for: Usable gets no
-    target. Unrated images (NaN) are skipped.
-    """
-    rated = torch.isfinite(overall)
-    if not rated.any():
-        return torch.zeros((), device=overall.device)
-    target = overall[rated]
-    total = 0.0
-    for weight, head in zip(loss_w, outputs):
-        total = total + weight * torch.nn.functional.binary_cross_entropy(
-            good_over_reject(head[rated]), target)
-    return total
-
-
 def multitask_loss(
     outputs: Sequence,
     labels: torch.Tensor,

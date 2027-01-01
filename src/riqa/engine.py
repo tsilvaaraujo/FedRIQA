@@ -13,7 +13,7 @@ from sklearn.metrics import balanced_accuracy_score, f1_score, roc_auc_score
 
 from . import taxonomy as tax
 from .config import LABEL_IDX
-from .loss import good_over_reject, masked_attribute_loss, mcf_loss, overall_quality_loss
+from .loss import good_over_reject, masked_attribute_loss, mcf_loss
 
 _AMP = {"enabled": False, "dtype": torch.bfloat16}
 
@@ -147,16 +147,12 @@ def train_one_epoch_attr(
     attr_criterion=None,
     max_grad_norm: float = 0.0,
     freeze_bn: bool = False,
-    quality_weight: float = 0.0,
-    loss_w: Sequence[float] = (),
 ) -> float:
     """One local epoch over the attribute heads in ``present`` (masked loss).
 
     An attribute-only client gives the general head no signal; the server
-    reconciles those weights by masked aggregation. A positive ``quality_weight``
-    also trains the general heads (weighted by ``loss_w``) on the dataset's overall
-    quality verdict. ``freeze_bn`` normalises with
-    the incoming BN statistics and leaves them untouched.
+    reconciles those weights by masked aggregation. ``freeze_bn`` normalises
+    with the incoming BN statistics and leaves them untouched.
     """
     model.train(not freeze_bn)
     running = 0.0
@@ -167,13 +163,9 @@ def train_one_epoch_attr(
 
         optimizer.zero_grad()
         with _autocast(device):
-            *general, attr_out = model(img_a, img_b, img_c)
+            *_, attr_out = model(img_a, img_b, img_c)
         attr_out = {name: value.float() for name, value in attr_out.items()}
         loss = masked_attribute_loss(attr_out, targets, present, attr_criterion)
-        if quality_weight > 0:
-            overall = batch["overall"].to(device, non_blocking=True)
-            loss = loss + quality_weight * overall_quality_loss(
-                [o.float() for o in general], overall, loss_w)
         loss.backward()
         if proximal_mu > 0 and global_params is not None:
             _add_proximal_grad(model, global_params, proximal_mu)

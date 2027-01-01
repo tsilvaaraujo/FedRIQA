@@ -211,39 +211,6 @@ def test_frozen_backbone_federation_takes_backbone_from_quality_client(
             assert torch.equal(value, seen[key]), key
 
 
-def test_general_worker_model_matches_informed_shape():
-    # The DDP general worker must build the same combine1 the shared model aggregates,
-    # or the attribute-informed decision's weights would not line up on the server.
-    cfg = RiqaConfig(pretrained=False, attr_inform_decision=True)
-    worker = F._general_worker_model(cfg)
-    shared = F.build_model_attr(cfg)
-    assert isinstance(worker, type(shared))
-    assert worker.combine1[0].in_features == shared.combine1[0].in_features
-
-    plain = F._general_worker_model(RiqaConfig(pretrained=False, attr_inform_decision=False))
-    assert not hasattr(plain, "attr_heads")
-
-
-def test_federation_inform_decision_runs_and_keeps_heads_masked(eyeq_dir, deepdrid_dir):
-    base, clients = _federation(eyeq_dir, deepdrid_dir)
-    base = replace(base, attr_inform_decision=True)
-    clients = [replace(c, attr_inform_decision=True) for c in clients]
-    seed_everything(base.seed)
-    model = F.build_model_attr(base)
-    assert model.inform_decision
-    assert model.combine1[0].in_features == base.n_classes * 4 + len(model.attribute_names)
-    focus0 = model.attr_heads["focus"][0].weight.detach().clone()
-    combine0 = model.combine1[0].weight.detach().clone()
-
-    metrics, _ = simulate.run_federation(base, clients, rounds=1, model=model)
-
-    assert "EyeQ/accuracy" in metrics
-    # no client annotates focus -> still masked out -> unchanged
-    assert torch.equal(model.attr_heads["focus"][0].weight, focus0)
-    # the EyeQ general client trains the now attribute-reading decision head
-    assert not torch.equal(model.combine1[0].weight, combine0)
-
-
 def test_federation_uses_client_reported_mask(eyeq_dir, deepdrid_dir):
     # The DDP general client trains in a spawned worker, so its gradients never reach
     # the local model here; it reports its trained-parameter mask in stats instead.
