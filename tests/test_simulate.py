@@ -29,3 +29,9 @@ def test_simulate_runs_with_server_optimizer(cfg):
     metrics, _ = simulate.run(cfg, num_clients=2, rounds=1, aggregator=aggregator)
     assert metrics["round"] == 1
     assert "accuracy" in metrics
+
+
+def test_simulate_class_weighted_round_runs(cfg):
+    cfg.class_weighted = True
+    _, history = simulate.run(cfg, num_clients=2, rounds=1)
+    assert history[-1]["train_loss"] > 0

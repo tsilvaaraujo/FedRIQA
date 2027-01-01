@@ -7,7 +7,37 @@ Faithful to ``EyeQ/MCF_Net/utils/trainer.py``:
 """
 from typing import Dict, Mapping, Sequence
 
+import numpy as np
 import torch
+
+
+class ImageWeightedBCE(torch.nn.Module):
+    """BCE where each image counts by the weight of its true class.
+
+    ``BCELoss(weight=...)`` scales output columns instead: a class's positives and
+    negatives grow together, which leaves the probability the head learns unchanged.
+    """
+
+    def __init__(self, class_weights: torch.Tensor):
+        super().__init__()
+        self.register_buffer("class_weights", class_weights)
+
+    def forward(self, probs: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+        per_image = torch.nn.functional.binary_cross_entropy(probs, labels, reduction="none").mean(dim=1)
+        return (per_image * (labels @ self.class_weights)).mean()
+
+
+def quality_criterion(one_hot_labels, class_weighted: bool, device) -> torch.nn.Module:
+    """The quality BCE, optionally giving every class the same total weight.
+
+    The weights average 1 over ``one_hot_labels``, so the loss keeps its scale and the
+    learning rate its meaning.
+    """
+    if not class_weighted:
+        return torch.nn.BCELoss(reduction="mean")
+    counts = np.asarray(one_hot_labels, dtype="float32").reshape(len(one_hot_labels), -1).sum(axis=0)
+    weights = counts.sum() / (len(counts) * np.maximum(counts, 1))
+    return ImageWeightedBCE(torch.tensor(weights, dtype=torch.float32, device=device))
 
 
 def mcf_loss(outputs: Sequence[torch.Tensor], labels: torch.Tensor, loss_w: Sequence[float], criterion) -> torch.Tensor:

@@ -18,7 +18,6 @@ import time
 
 import numpy as np
 import torch
-import torch.nn as nn
 from torch.nn.parallel import DistributedDataParallel as DDP
 from torch.utils.data import DataLoader, DistributedSampler
 
@@ -27,6 +26,7 @@ from . import transforms as T
 from .config import RiqaConfig
 from .data import load_split
 from .engine import evaluate, set_amp, train_one_epoch
+from .loss import quality_criterion
 from .metric import compute_metric
 from .model import dense121_mcs
 from .repro import seed_everything, seed_worker, seeded_generator
@@ -46,13 +46,6 @@ def build_scheduler(optimizer, cfg: RiqaConfig):
     if cfg.lr_scheduler == "step":
         return torch.optim.lr_scheduler.StepLR(optimizer, step_size=cfg.lr_step_size, gamma=cfg.lr_gamma)
     return None
-
-
-def _class_weights(dataset, n_class, device):
-    labels = np.array([int(np.argmax(np.asarray(l))) for l in dataset.labels])
-    counts = np.bincount(labels, minlength=n_class).astype("float32")
-    inv = counts.sum() / (counts + 1e-6)
-    return torch.tensor(inv / inv.mean(), dtype=torch.float32, device=device)
 
 
 def parse_args(argv=None) -> RiqaConfig:
@@ -162,10 +155,7 @@ def main(argv=None) -> float:
             find_unused_parameters=cfg.ddp_find_unused)
         if use_ddp else model
     )
-    if cfg.class_weighted:
-        criterion = nn.BCELoss(weight=_class_weights(train_ds, cfg.n_classes, device), reduction="mean")
-    else:
-        criterion = nn.BCELoss(reduction="mean")
+    criterion = quality_criterion(train_ds.labels, cfg.class_weighted, device)
     optimizer = torch.optim.SGD(
         train_model.parameters(), lr=cfg.lr, momentum=cfg.momentum,
         weight_decay=cfg.weight_decay, nesterov=cfg.nesterov,

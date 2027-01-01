@@ -102,8 +102,10 @@ under `shared_bn/`, and no separate default run is needed to compare the two.
 dataset's binary overall-quality verdict (Good against Reject, no target for Usable),
 tagged `_aqX`; it cannot be combined with `ATTR_BACKBONE_LR_SCALE=0`.
 
-Training-recipe knobs for the federated runs: `CLASS_WEIGHTED=1` weights the quality
-loss by inverse class frequency (handles the rare Reject class), tagged `_cw`;
+Training-recipe knobs for the federated runs: `CLASS_WEIGHTED=1` weights each
+image in the quality loss by its class's inverse training frequency, so the rare Usable
+and Reject classes count as much as Good, tagged `_cw` (compare such arms on
+`EyeQ/balanced_accuracy`: validation shares the training imbalance, test does not);
 `ROUND_SCHEDULE=cosine` decays the local learning rate across rounds (with
 `ROUND_WARMUP=N` warmup rounds), tagged `_rscosinewN`. Both default off and tag their
 records, so a recipe run sits beside its baseline under `RESULTS_DIR`.
