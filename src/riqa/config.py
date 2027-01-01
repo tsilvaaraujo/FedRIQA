@@ -57,10 +57,6 @@ class RiqaConfig:
     # --- attribute client (DeepDRiD / MSHF ...); EyeQ keeps the general head ---
     dataset: str = "EyeQ"
     attr_weight: float = 1.0
-    # When set, the fused quality decision reads the attribute heads' detached
-    # probabilities (combine1 input grows by one per attribute), so the "why"
-    # feeds the "what" while the attribute heads stay masked on general clients.
-    attr_inform_decision: bool = False
     # Local lr multiplier for everything but the attribute heads on an attribute
     # client. 1 trains it like the heads; 0 freezes it and leaves the shared backbone
     # (weights and BN statistics) to the quality clients.
@@ -69,9 +65,6 @@ class RiqaConfig:
     # one site's image statistics never normalise another's. The BN weights are still
     # aggregated, and training is unaffected (it normalises by batch).
     local_bn_stats: bool = False
-    # Weight of the overall-quality loss on attribute clients: their datasets' binary
-    # verdict also trains the general heads. 0 leaves those heads to the EyeQ clients.
-    attr_quality_weight: float = 0.0
     attr_train_labels: Optional[str] = None       # DeepDRiD CSV or MSHF xlsx
     attr_train_images_dir: Optional[str] = None
     attr_test_labels: Optional[str] = None
@@ -110,9 +103,6 @@ class RiqaConfig:
     def __post_init__(self):
         self.loss_w = _as_loss_w(self.loss_w)
         self.num_gpus = int(self.num_gpus)
-        if self.attr_quality_weight > 0 and self.attr_backbone_lr_scale == 0:
-            raise ValueError("attr_quality_weight has no effect with attr_backbone_lr_scale=0, "
-                             "which freezes the general heads on attribute clients")
         self._resolve_paths()
 
     def _resolve_paths(self):

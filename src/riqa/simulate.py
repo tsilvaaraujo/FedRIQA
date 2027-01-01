@@ -473,15 +473,9 @@ def parse_args(argv=None):
     p.add_argument("--weighting", choices=["proportional", "domain-balanced"], default="proportional",
                    help="proportional weights clients by sample count; domain-balanced gives "
                         "each dataset equal weight regardless of its size")
-    p.add_argument("--attr-inform-decision", dest="attr_inform_decision", action="store_true",
-                   help="the fused quality decision reads the attribute heads' detached "
-                        "probabilities, so the 'why' feeds the 'what' (heterogeneous runs only)")
     p.add_argument("--attr-backbone-lr-scale", type=float, default=RiqaConfig.attr_backbone_lr_scale,
                    help="local lr multiplier for the shared backbone on attribute clients; "
                         "0 freezes it there, so only the quality clients train it")
-    p.add_argument("--attr-quality-weight", type=float, default=RiqaConfig.attr_quality_weight,
-                   help="weight of the overall-quality loss that lets attribute clients also train "
-                        "the general heads on their dataset's adequate/inadequate verdict")
     p.add_argument("--local-bn-stats", action="store_true",
                    help="evaluate each client with its own BN running statistics; the final test "
                         "also reports the aggregated ones under shared_bn/ (heterogeneous runs only)")
@@ -517,9 +511,9 @@ def main(argv=None):
         dataset=args.dataset, pretrained=args.pretrained, lr=args.lr,
         batch_size=args.batch_size, local_epochs=args.local_epochs, seed=args.seed,
         num_gpus=args.num_gpus, val_frac=args.val_frac, amp=args.amp,
-        class_weighted=args.class_weighted, attr_inform_decision=args.attr_inform_decision,
+        class_weighted=args.class_weighted,
         attr_backbone_lr_scale=args.attr_backbone_lr_scale,
-        local_bn_stats=args.local_bn_stats, attr_quality_weight=args.attr_quality_weight,
+        local_bn_stats=args.local_bn_stats,
         round_schedule=args.round_schedule, round_warmup=args.round_warmup,
         server_lr=args.server_lr, server_momentum=args.server_momentum,
         server_beta1=args.server_beta1, server_beta2=args.server_beta2, server_tau=args.server_tau,
@@ -545,8 +539,7 @@ def main(argv=None):
             datasets = [c.dataset for c in client_cfgs]
             extra = {"algo": args.algo, "datasets": datasets,
                      "annotated_attributes": annotated_attributes(datasets),
-                     "ablation": args.ablation, "weighting": args.weighting,
-                     "attr_inform_decision": args.attr_inform_decision}
+                     "ablation": args.ablation, "weighting": args.weighting}
         else:
             proximal_mu = args.proximal_mu if args.algo == "fedprox" else 0.0
             aggregator = make_aggregator(args.algo, cfg, policy=policy, masked=masked)

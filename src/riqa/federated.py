@@ -31,20 +31,6 @@ def build_model(cfg: RiqaConfig) -> nn.Module:
     return dense121_mcs(n_class=cfg.n_classes, pretrained=cfg.pretrained)
 
 
-def _general_worker_model(cfg: RiqaConfig) -> nn.Module:
-    """The architecture the DDP general worker trains for the EyeQ client.
-
-    Normally the light MCF-Net. With an attribute-informed decision it is the full
-    attribute model, so ``combine1`` carries the shape every client aggregates and
-    the detached attribute probabilities are present during the general update; the
-    attribute heads still take no gradient from the quality loss, so they stay masked.
-    """
-    if cfg.attr_inform_decision:
-        return dense121_mcs_attr(
-            n_class=cfg.n_classes, attributes=ATTRIBUTES, pretrained=False, inform_decision=True)
-    return dense121_mcs(n_class=cfg.n_classes, pretrained=False)
-
-
 def get_params(model: nn.Module) -> List[np.ndarray]:
     return [val.cpu().numpy() for _, val in model.state_dict().items()]
 
@@ -162,7 +148,7 @@ def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proxima
     """
     device = D.local_device()
     set_amp(cfg.amp)  # the spawned process starts in full precision
-    model = _general_worker_model(cfg).to(device)
+    model = dense121_mcs(n_class=cfg.n_classes, pretrained=False).to(device)
     set_params(model, global_state)
     global_params = (
         [p.detach().clone() for p in model.parameters()] if proximal_mu > 0 else None
@@ -249,8 +235,7 @@ def build_model_attr(cfg: RiqaConfig) -> nn.Module:
     reconciles the rest on the server.
     """
     return dense121_mcs_attr(
-        n_class=cfg.n_classes, attributes=ATTRIBUTES, pretrained=cfg.pretrained,
-        inform_decision=cfg.attr_inform_decision)
+        n_class=cfg.n_classes, attributes=ATTRIBUTES, pretrained=cfg.pretrained)
 
 
 def _load_attr_dataset(labels_path: str, images_dir: str, cfg: RiqaConfig, train: bool):
@@ -328,7 +313,6 @@ def local_train_attr(model, trainloader, cfg: RiqaConfig, device, proximal_mu: f
                 model, trainloader, optimizer, device, present,
                 proximal_mu=proximal_mu, global_params=global_params,
                 max_grad_norm=cfg.max_grad_norm, freeze_bn=frozen,
-                quality_weight=cfg.attr_quality_weight, loss_w=cfg.loss_w,
             )
     finally:
         for p in shared:  # the simulation reuses this model for the quality client

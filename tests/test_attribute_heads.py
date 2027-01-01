@@ -69,39 +69,6 @@ def test_attr_model_returns_general_heads_plus_attr_dict():
         assert torch.all((attr[name] >= 0) & (attr[name] <= 1))
 
 
-def test_inform_decision_grows_combine1_and_still_forwards():
-    attrs = tax.attributes_for("DeepDRiD")
-    plain = dense121_mcs_attr(n_class=3, attributes=attrs, pretrained=False)
-    assert plain.inform_decision is False
-    assert plain.combine1[0].in_features == 3 * 4
-
-    informed = dense121_mcs_attr(n_class=3, attributes=attrs, pretrained=False, inform_decision=True)
-    assert informed.inform_decision is True
-    assert informed.combine1[0].in_features == 3 * 4 + len(attrs)
-
-    informed.eval()
-    with torch.no_grad():
-        x1, y1, z1, combine, combine3, attr = informed(*_tiny_batch())
-    for head in (x1, y1, z1, combine, combine3):
-        assert head.shape == (2, 3)
-    assert set(attr.keys()) == set(attrs)
-
-
-def test_inform_decision_detaches_attributes_from_the_decision():
-    # The quality decision reads the attribute probabilities, but detached: a loss on
-    # the decision alone must leave every attribute head gradient-free, so a general
-    # client keeps them masked.
-    attrs = tax.attributes_for("DeepDRiD")
-    model = dense121_mcs_attr(n_class=3, attributes=attrs, pretrained=False, inform_decision=True)
-    model.zero_grad(set_to_none=True)
-    _, _, _, _, combine3, _ = model(*_tiny_batch())
-    combine3.sum().backward()
-
-    assert model.combine1[0].weight.grad is not None
-    for name in attrs:
-        assert model.attr_heads[name][0].weight.grad is None
-
-
 def test_attr_heads_are_separate_submodules():
     model = dense121_mcs_attr(n_class=3, attributes=["artifact", "clarity"], pretrained=False)
     keys = [k for k in model.state_dict() if k.startswith("attr_heads.")]
