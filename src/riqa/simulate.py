@@ -40,7 +40,7 @@ from .aggregate import ServerOptimizer, aggregate_delta, fedavg, trained_param_m
 from .distributed import configure_miopen, log_gpu_memory
 from .config import RiqaConfig
 from .energy import measure_energy
-from .data import iid_partition, load_split, train_val_split
+from .data import iid_partition, load_split, patient_split
 from .repro import seed_everything, seed_worker, seeded_generator, write_run_record
 from .taxonomy import annotated_attributes, attributes_for
 
@@ -105,14 +105,14 @@ def _stratify_labels(train_ds):
 def _split_train_val(cfg: RiqaConfig):
     """Split a client's training data into (train subset, held-out validation subset).
 
-    The validation rows come out of the client's own training data, never the
+    The validation patients come out of the client's own training data, never the
     official test set, so per-round metrics never touch test. The train subset
     keeps training transforms; the validation subset uses evaluation transforms.
     Returns ``(train_subset, None)`` when ``val_frac`` holds nothing out.
     """
     train_full = _load_train(cfg)
-    train_idx, val_idx = train_val_split(
-        len(train_full), cfg.val_frac, cfg.seed, stratify=_stratify_labels(train_full))
+    train_idx, val_idx = patient_split(
+        train_full.image_names, cfg.val_frac, cfg.seed, stratify=_stratify_labels(train_full))
     train_ds = Subset(train_full, train_idx)
     if len(val_idx) == 0:
         return train_ds, None
@@ -317,9 +317,10 @@ def _carve_train_val_test(cfg: RiqaConfig):
     train_full = _load_train(cfg)
     eval_full = _load_train_eval(cfg)
     strat = _stratify_labels(train_full)
-    keep_idx, test_idx = train_val_split(len(train_full), cfg.test_frac, cfg.seed, stratify=strat)
+    names = train_full.image_names
+    keep_idx, test_idx = patient_split(names, cfg.test_frac, cfg.seed, stratify=strat)
     keep_strat = [strat[i] for i in keep_idx] if strat is not None else None
-    sub_train, sub_val = train_val_split(len(keep_idx), cfg.val_frac, cfg.seed, stratify=keep_strat)
+    sub_train, sub_val = patient_split([names[i] for i in keep_idx], cfg.val_frac, cfg.seed, stratify=keep_strat)
     train_ds = Subset(train_full, keep_idx[sub_train].tolist())
     val_ds = Subset(eval_full, keep_idx[sub_val].tolist()) if len(sub_val) else None
     test_ds = Subset(eval_full, test_idx.tolist()) if len(test_idx) else None
