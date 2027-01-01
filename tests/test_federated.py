@@ -46,3 +46,14 @@ def test_local_train_fedprox_term_runs(cfg):
     train_loader, _ = fed.build_dataloaders(0, 2, cfg)
     stats = fed.local_train(model, train_loader, cfg, device, proximal_mu=0.1)
     assert np.isfinite(stats["train_loss"])
+
+
+def test_class_weighted_training_and_per_class_recall(cfg):
+    cfg.class_weighted = True
+    model = fed.build_model(cfg)
+    train_loader, _ = fed.build_dataloaders(0, 1, cfg)
+    assert np.isfinite(fed.local_train(model, train_loader, cfg, "cpu")["train_loss"])
+
+    ev = fed.local_evaluate(model, train_loader, cfg, "cpu")
+    recalls = [ev[f"recall/{name}"] for name in ("good", "usable", "reject")]
+    assert np.isclose(ev["balanced_accuracy"], np.mean(recalls))

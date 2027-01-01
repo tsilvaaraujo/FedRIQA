@@ -6,7 +6,7 @@ with the same state_dict<->numpy convention as the benchmark's
 ``task.get_model_params`` / ``set_model_params``, so FedAvg/FedProx sees MCF-Net
 tensors in a stable order.
 """
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Sequence
 
 import numpy as np
 import torch
@@ -20,6 +20,7 @@ from .aggregate import trained_param_mask
 from .config import RiqaConfig
 from .data import iid_partition, load_deepdrid, load_mshf, load_split
 from .engine import evaluate, evaluate_attr, evaluate_fidelity, set_amp, train_one_epoch, train_one_epoch_attr
+from .loss import quality_criterion
 from .metric import compute_metric
 from .model import dense121_mcs, dense121_mcs_attr
 from .repro import seed_worker, seeded_generator
@@ -53,13 +54,6 @@ def set_params(model: nn.Module, params: List[np.ndarray]) -> None:
     for (name, _), param in zip(state_dict.items(), params):
         state_dict[name] = torch.tensor(param)
     model.load_state_dict(state_dict)
-
-
-def _class_weights(dataset, indices, n_class: int, device) -> Optional[torch.Tensor]:
-    labels = np.array([int(np.argmax(np.asarray(dataset.labels[i]))) for i in indices])
-    counts = np.bincount(labels, minlength=n_class).astype("float32")
-    inv = counts.sum() / (counts + 1e-6)
-    return torch.tensor(inv / inv.mean(), dtype=torch.float32, device=device)
 
 
 def build_dataloaders(partition_id: int, num_partitions: int, cfg: RiqaConfig):
@@ -121,12 +115,15 @@ def make_optimizer(model: nn.Module, cfg: RiqaConfig):
     )
 
 
+def _labels(dataset) -> List:
+    if isinstance(dataset, Subset):
+        labels = _labels(dataset.dataset)
+        return [labels[i] for i in dataset.indices]
+    return dataset.labels
+
+
 def _make_criterion(subset, cfg: RiqaConfig, device):
-    if cfg.class_weighted:
-        base, indices = subset.dataset, subset.indices
-        weights = _class_weights(base, indices, cfg.n_classes, device)
-        return nn.BCELoss(weight=weights, reduction="mean")
-    return nn.BCELoss(reduction="mean")
+    return quality_criterion(_labels(subset), cfg.class_weighted, device)
 
 
 def local_train(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float = 0.0) -> Dict:
@@ -218,7 +215,7 @@ def _local_train_ddp(model, subset, cfg: RiqaConfig, proximal_mu: float, world_s
 
 
 def local_evaluate(model, testloader, cfg: RiqaConfig, device, attributes: Sequence[str] = ()) -> Dict:
-    """Evaluate the fused head; return loss, accuracy, kappa and Usable-F1.
+    """Evaluate the fused head; return loss, accuracy, kappa, Usable-F1 and recalls.
 
     ``attributes`` names the attribute heads the federation trains; when given, the
     decision-explanation consistency over those heads is reported too.
@@ -237,6 +234,9 @@ def local_evaluate(model, testloader, cfg: RiqaConfig, device, attributes: Seque
             report = compute_metric(gt, pred_probs, target_names=cfg.label_idx)
             out["kappa"] = float(report["Kappa"])
             out["usable_f1"] = float(report["F1"][1].item())  # index 1 == Usable
+            recalls = report["Sensitivity"].ravel()
+            out["balanced_accuracy"] = float(recalls.mean())
+            out.update({f"recall/{name.lower()}": float(r) for name, r in zip(cfg.label_idx, recalls)})
     out.update(evaluate_fidelity(model, testloader, device, attributes))
     return out
 

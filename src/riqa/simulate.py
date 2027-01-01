@@ -431,7 +431,9 @@ def _log_federation(metrics: dict, label: str, datasets) -> None:
     parts = []
     for d in datasets:
         if f"{d}/kappa" in metrics:
-            parts.append(f"{d} kappa={metrics[f'{d}/kappa']:.4f}")
+            parts.append(f"{d} kappa={metrics[f'{d}/kappa']:.4f} "
+                         f"usable_f1={metrics[f'{d}/usable_f1']:.4f} "
+                         f"bacc={metrics[f'{d}/balanced_accuracy']:.4f}")
         elif f"{d}/attr/macro_f1" in metrics:
             parts.append(f"{d} macro_f1={metrics[f'{d}/attr/macro_f1']:.4f}")
     tail = " | ".join(parts) if parts else "no eval sets"
@@ -488,7 +490,7 @@ def parse_args(argv=None):
     p.add_argument("--round-warmup", type=int, default=0,
                    help="linear warmup rounds before the round schedule decays")
     p.add_argument("--class-weighted", dest="class_weighted", action="store_true",
-                   help="weight the quality loss by inverse class frequency (handles the Reject imbalance)")
+                   help="weight each image in the quality loss by its class's inverse training frequency")
     p.add_argument("--local-epochs", type=int, default=1)
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--lr", type=float, default=0.004)
