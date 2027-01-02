@@ -43,12 +43,35 @@ ORDINAL_PROBLEM_CUTS = {
 
 ORDINAL_DATASETS = set(ORDINAL_PROBLEM_CUTS)
 
+# The looser cut that also counts a mild problem: any artifact, lesions only partly
+# visible, or a disc / macula off centre. DeepDRiD's experts call 28% of the images
+# with no problem inadequate, 51% of the mild ones and 81% of the severe ones.
+MILD_PROBLEM_CUTS = {
+    "DeepDRiD": {
+        "artifact": ("ge", 1),
+        "clarity": ("le", 6),
+        "field": ("le", 6),
+    },
+}
+
+# Attributes the severity decision reads, plus the catch-all for causes nobody annotates.
+DECISION_ATTRIBUTES: List[str] = ["illumination", "contrast", "clarity", "field", "artifact"]
+OTHER = "other"
+
+
+def severe_head(name: str) -> str:
+    """The head giving P(the problem ``name`` is severe, given that it is present)."""
+    return f"{name}_severe"
+
+
+def _crosses(cut, score) -> int:
+    op, limit = cut
+    return int(float(score) >= limit) if op == "ge" else int(float(score) <= limit)
+
 
 def binarize_problem(dataset: str, attribute: str, score) -> int:
     """Map an ordinal quality score to 1 (problem) or 0 (ok) per the dataset rubric."""
-    op, cut = ORDINAL_PROBLEM_CUTS[dataset][attribute]
-    s = float(score)
-    return int(s >= cut) if op == "ge" else int(s <= cut)
+    return _crosses(ORDINAL_PROBLEM_CUTS[dataset][attribute], score)
 
 
 # Binary datasets released with 1 = adequate (good); inverted to 1 = problem.
@@ -62,6 +85,13 @@ def to_problem(dataset: str, attribute: str, raw) -> int:
         return binarize_problem(dataset, attribute, raw)
     v = int(float(raw))
     return 1 - v if dataset in GOOD_IS_ONE else v
+
+
+def to_mild_problem(dataset: str, attribute: str, raw) -> int:
+    """1 when there is a problem of any severity; a binary dataset has a single level."""
+    if dataset in MILD_PROBLEM_CUTS:
+        return _crosses(MILD_PROBLEM_CUTS[dataset][attribute], raw)
+    return to_problem(dataset, attribute, raw)
 
 
 def attributes_for(dataset: str) -> List[str]:
@@ -90,3 +120,9 @@ def shared_attributes(datasets: Sequence[str]) -> List[str]:
     """Attributes annotated by more than one of ``datasets`` (candidates for a shared head)."""
     counts = Counter(a for d in datasets for a in attributes_for(d))
     return [a for a in ATTRIBUTES if counts[a] > 1]
+
+
+def supervised_heads(datasets: Sequence[str]) -> List[str]:
+    """Heads of the severity model that some dataset in ``datasets`` has labels for."""
+    graded = annotated_attributes([d for d in datasets if d in ORDINAL_DATASETS])
+    return annotated_attributes(datasets) + [severe_head(a) for a in graded]

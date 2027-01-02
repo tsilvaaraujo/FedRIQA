@@ -45,6 +45,9 @@ cw=()
 local_bn=()
 [[ "${LOCAL_BN_STATS}" == "1" ]] && local_bn=(--local-bn-stats)
 
+severity=()
+[[ "${SEVERITY_DECISION}" == "1" ]] && severity=(--severity-decision)
+
 recipe_tag() {
     local t=""
     [[ "${ROUND_SCHEDULE}" == "none" ]] || t="${t}_rs${ROUND_SCHEDULE}w${ROUND_WARMUP}"
@@ -66,6 +69,7 @@ if [[ "${task}" == "federation" ]]; then
     [[ "${WEIGHTING}" == "proportional" ]] || tag="${tag}_${WEIGHTING//-/}"
     [[ "${ATTR_BACKBONE_LR_SCALE}" == "1" ]] || tag="${tag}_bblr${ATTR_BACKBONE_LR_SCALE}"
     [[ "${LOCAL_BN_STATS}" == "1" ]] && tag="${tag}_localbn"
+    [[ "${SEVERITY_DECISION}" == "1" ]] && tag="${tag}_sev"
     tag="${tag}$(recipe_tag)"
     record="${RESULTS_DIR}/${tag}.json"
     extra=($(algo_extra))
@@ -76,7 +80,7 @@ if [[ "${task}" == "federation" ]]; then
         --attr-backbone-lr-scale "${ATTR_BACKBONE_LR_SCALE}" \
         --num-gpus "${NUM_GPUS}" --local-epochs "${LOCAL_EPOCHS}" \
         --batch-size "${BATCH_SIZE}" --lr "${LR}" --record "${record}" \
-        ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} ${local_bn[@]+"${local_bn[@]}"} \
+        ${recipe[@]+"${recipe[@]}"} ${cw[@]+"${cw[@]}"} ${local_bn[@]+"${local_bn[@]}"} ${severity[@]+"${severity[@]}"} \
         ${amp[@]+"${amp[@]}"} ${pretrained[@]+"${pretrained[@]}"} ${extra[@]+"${extra[@]}"})
 elif [[ "${task}" == "simulate" ]]; then
     tag="${dataset}_${algo}_c${clients}_r${rounds}_b${BATCH_SIZE}_lr${LR}_le${LOCAL_EPOCHS}_s${seed}"

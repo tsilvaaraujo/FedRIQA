@@ -325,3 +325,61 @@ def test_grad_clipping_keeps_training_finite_under_large_lr():
                     torch.nn.BCELoss(), cfg.loss_w, "cpu", max_grad_norm=1.0)
 
     assert all(torch.isfinite(p).all() for p in model.parameters())
+
+
+def _severity_federation(eyeq_dir, deepdrid_dir):
+    base, clients = _federation(eyeq_dir, deepdrid_dir)
+    return replace(base, severity_decision=True), [replace(c, severity_decision=True) for c in clients]
+
+
+def _changed_heads(model, before):
+    return {k.split(".")[1] for k, v in model.state_dict().items()
+            if k.startswith("attr_heads.") and not torch.equal(v, before[k])}
+
+
+def test_severity_decision_keeps_labelled_heads_with_their_annotators(eyeq_dir, deepdrid_dir, monkeypatch):
+    base, clients = _severity_federation(eyeq_dir, deepdrid_dir)
+    model = F.build_model_attr(base)
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    labelled = {"clarity", "field", "artifact", "clarity_severe", "field_severe", "artifact_severe"}
+    unlabelled = {"illumination", "contrast", "other",
+                  "illumination_severe", "contrast_severe", "other_severe"}
+    by_eyeq = {}
+    real_local_train = F.local_train
+
+    def recording_local_train(m, *args, **kwargs):
+        start = {k: v.clone() for k, v in m.state_dict().items()}
+        stats = real_local_train(m, *args, **kwargs)
+        by_eyeq["heads"] = _changed_heads(m, start)
+        return stats
+
+    monkeypatch.setattr(F, "local_train", recording_local_train)
+    metrics, _ = simulate.run_federation(base, clients, rounds=1, model=model)
+
+    assert by_eyeq["heads"] == unlabelled
+    assert _changed_heads(model, before) == labelled | unlabelled  # never focus
+    assert all(p.requires_grad for p in model.parameters())
+    assert "DeepDRiD/attr/clarity/mild_auroc" in metrics
+    assert any(k.startswith("EyeQ/fidelity/fire_rate/other/") for k in metrics)
+
+
+def test_severity_decision_without_attribute_clients_trains_every_cause(eyeq_dir, deepdrid_dir):
+    base, clients = _severity_federation(eyeq_dir, deepdrid_dir)
+    model = F.build_model_attr(base)
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    simulate.run_federation(base, simulate.drop_attribute_clients(clients), rounds=1, model=model)
+    assert _changed_heads(model, before) == set(model.attribute_names) - {"focus"}
+
+
+def test_ddp_worker_leaves_labelled_heads_alone(eyeq_dir, deepdrid_dir):
+    base, clients = _severity_federation(eyeq_dir, deepdrid_dir)
+    cfg = replace(clients[0], fixed_heads=["clarity", "clarity_severe"])
+    model = F.build_model_attr(cfg)
+    before = {k: v.clone() for k, v in model.state_dict().items()}
+    train_ds = simulate._client_runtime(cfg)["train_ds"]
+
+    mask = F._local_train_ddp(model, train_ds, cfg, proximal_mu=0.0, world_size=2)["mask"]
+
+    trained = set(model.attribute_names) - {"focus", "clarity", "clarity_severe"}
+    assert _changed_heads(model, before) == trained
+    assert {k.split(".")[1] for k, on in mask.items() if on and k.startswith("attr_heads.")} == trained

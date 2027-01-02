@@ -45,7 +45,7 @@ def test_deepdrid_rows_binarise_and_skip_missing(tmp_path):
         {"image_id": "bad", "Clarity": 4, "Field definition": 4, "Artifact": 6},
         {"image_id": "gone", "Clarity": 10, "Field definition": 8, "Artifact": 0},  # no PNG
     ])
-    paths, targets, _ = deepdrid_rows(frame, str(img))
+    paths, targets, *_ = deepdrid_rows(frame, str(img))
     assert len(paths) == 2  # 'gone' skipped
     assert targets[0] == {"artifact": 0, "clarity": 0, "field": 0}
     assert targets[1] == {"artifact": 1, "clarity": 1, "field": 1}
@@ -125,3 +125,18 @@ def test_overall_verdict_keeps_adequate_polarity_and_marks_missing(tmp_path):
 
     unrated = deepdrid_rows(deepdrid.drop(columns="Overall quality"), str(tmp_path))[2]
     assert np.isnan(unrated).all()
+
+
+def test_mild_problems_are_flagged_apart_from_severe_ones(tmp_path):
+    for name in ("clean", "mild", "severe"):
+        _png(tmp_path / f"{name}.png")
+    frame = pd.DataFrame([
+        {"image_id": "clean", "Clarity": 8, "Field definition": 8, "Artifact": 0},
+        {"image_id": "mild", "Clarity": 6, "Field definition": 6, "Artifact": 1},
+        {"image_id": "severe", "Clarity": 4, "Field definition": 4, "Artifact": 6},
+    ])
+    paths, severe, _, mild = deepdrid_rows(frame, str(tmp_path))
+    ds = AttributeDataset(paths, severe, "DeepDRiD", mild_targets=mild)
+    assert [int(ds[i]["attr"].sum()) for i in range(3)] == [0, 0, 3]
+    assert [int(ds[i]["attr_mild"].sum()) for i in range(3)] == [0, 3, 3]
+    assert tax.to_mild_problem("MSHF", "clarity", 0) == 1

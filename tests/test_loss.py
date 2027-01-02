@@ -42,3 +42,16 @@ def test_class_weighting_balances_what_a_head_learns():
     assert torch.allclose(learned(quality_criterion(labels.numpy(), False, "cpu")), frequencies, atol=1e-3)
     assert torch.allclose(learned(weighted), torch.full((3,), 1 / 3), atol=1e-3)
     assert torch.isclose((labels @ weighted.class_weights).mean(), torch.tensor(1.0))
+
+
+def test_severity_is_learned_only_from_images_with_the_problem():
+    from riqa.loss import severity_attribute_loss
+
+    def grads(graded):
+        heads = {k: torch.full((3, 1), 0.5, requires_grad=True) for k in ("clarity", "clarity_severe")}
+        mild, severe = torch.tensor([0.0, 1.0, 1.0]), torch.tensor([0.0, 0.0, 1.0])
+        severity_attribute_loss(heads, {"clarity": mild}, {"clarity": severe}, graded).backward()
+        return [None if h.grad is None else (-h.grad.view(-1)).sign().tolist() for h in heads.values()]
+
+    assert grads(graded=True) == [[-1, 1, 1], [0, -1, 1]]
+    assert grads(graded=False) == [[-1, 1, 1], None]

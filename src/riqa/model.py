@@ -9,6 +9,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torchvision
 
+from .taxonomy import OTHER, severe_head
+
 
 def _densenet121(pretrained: bool):
     """Build a torchvision DenseNet-121 across old and new torchvision APIs."""
@@ -136,3 +138,59 @@ class dense121_mcs_attr(dense121_mcs):
         attr = {name: head(combine_feat) for name, head in self.attr_heads.items()}
         combine, combine3 = self._general_heads(x1, y1, z1, combine_feat)
         return x1, y1, z1, combine, combine3, attr
+
+
+def _log1mexp(log_p: torch.Tensor) -> torch.Tensor:
+    """``log(1 - p)`` from ``log(p)``, accurate near both ends and finite at ``p = 1``."""
+    half = -0.693
+    near_one = torch.log(-torch.expm1(log_p.clamp(min=half, max=-1e-37)))
+    return torch.where(log_p > half, near_one, torch.log1p(-torch.exp(log_p.clamp(max=half))))
+
+
+def severity_decision(problem: torch.Tensor, severe: torch.Tensor) -> torch.Tensor:
+    """(Good, Usable, Reject) probabilities from the ``(B, causes)`` logits of each problem.
+
+    Good needs every cause absent and Reject needs one severe cause, so Usable is what
+    lies between: some problem, none of them severe. ``severe`` is conditional on the
+    problem being present.
+
+    The products are taken in log space: as plain probabilities, one saturated head
+    makes the gradient of the loss blow up. The output stops short of 0 and 1 while its
+    gradient does not, so a head saturated on the wrong side can still recover.
+    """
+    log_good = F.logsigmoid(-problem).sum(dim=1)
+    log_not_reject = _log1mexp(F.logsigmoid(problem) + F.logsigmoid(severe)).sum(dim=1)
+    log_good_if_not_reject = F.logsigmoid(-problem - F.logsigmoid(-severe)).sum(dim=1)
+    log_probs = torch.stack((
+        log_good,
+        log_not_reject + _log1mexp(log_good_if_not_reject),
+        _log1mexp(log_not_reject),
+    ), dim=1)
+    logits = log_probs - _log1mexp(log_probs)
+    return torch.sigmoid(logits + (logits.clamp(-12, 12) - logits).detach())
+
+
+class dense121_mcs_severity(dense121_mcs_attr):
+    """Attribute model whose quality decision is a fixed rule over its attribute heads.
+
+    Each cause has two heads, whether the problem is present and whether it is severe,
+    and ``combine3`` is :func:`severity_decision` over them. The ``other`` cause absorbs
+    what no attribute explains, so how often it fires is the unexplained share.
+    """
+
+    def __init__(self, n_class, attributes, causes, pretrained=True):
+        causes = [*causes, OTHER]
+        super().__init__(
+            n_class, [*attributes, OTHER, *(severe_head(c) for c in causes)], pretrained=pretrained)
+        self.causes = causes
+        for cause in self.causes:  # problems start rare, or six 0.5s would already rule out Good
+            nn.init.constant_(self.attr_heads[cause][0].bias, -2.0)
+
+    def forward(self, x, y, z):
+        x1, y1, z1, combine_feat = self._branch_features(x, y, z)
+        logits = {name: head[0](combine_feat).float() for name, head in self.attr_heads.items()}
+        decision = severity_decision(
+            torch.cat([logits[c] for c in self.causes], dim=1),
+            torch.cat([logits[severe_head(c)] for c in self.causes], dim=1))
+        attr = {name: torch.sigmoid(logit) for name, logit in logits.items()}
+        return x1, y1, z1, self.combine2(combine_feat), decision, attr

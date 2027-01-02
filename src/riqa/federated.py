@@ -6,6 +6,7 @@ with the same state_dict<->numpy convention as the benchmark's
 ``task.get_model_params`` / ``set_model_params``, so FedAvg/FedProx sees MCF-Net
 tensors in a stable order.
 """
+from dataclasses import replace
 from typing import Dict, List, Sequence
 
 import numpy as np
@@ -22,13 +23,29 @@ from .data import iid_partition, load_deepdrid, load_mshf, load_split
 from .engine import evaluate, evaluate_attr, evaluate_fidelity, set_amp, train_one_epoch, train_one_epoch_attr
 from .loss import quality_criterion
 from .metric import compute_metric
-from .model import dense121_mcs, dense121_mcs_attr
+from .model import dense121_mcs, dense121_mcs_attr, dense121_mcs_severity
 from .repro import seed_worker, seeded_generator
-from .taxonomy import ATTRIBUTES, attributes_for
+from .taxonomy import ATTRIBUTES, DECISION_ATTRIBUTES, ORDINAL_DATASETS, attributes_for
 
 
 def build_model(cfg: RiqaConfig) -> nn.Module:
     return dense121_mcs(n_class=cfg.n_classes, pretrained=cfg.pretrained)
+
+
+def _general_worker_model(cfg: RiqaConfig) -> nn.Module:
+    """What the DDP worker of a general client trains.
+
+    The attribute heads only matter to it when they make the quality decision.
+    """
+    if cfg.severity_decision:
+        return build_model_attr(replace(cfg, pretrained=False))
+    return dense121_mcs(n_class=cfg.n_classes, pretrained=False)
+
+
+def _set_trainable(model: nn.Module, heads: Sequence[str], trainable: bool) -> None:
+    """Freeze or release attribute heads; gradients cross a frozen head to the backbone."""
+    for name in heads:
+        model.attr_heads[name].requires_grad_(trainable)
 
 
 def get_params(model: nn.Module) -> List[np.ndarray]:
@@ -129,12 +146,14 @@ def local_train(model, trainloader, cfg: RiqaConfig, device, proximal_mu: float 
     global_params = [p.detach().clone() for p in model.parameters()] if proximal_mu > 0 else None
 
     last_loss = 0.0
+    _set_trainable(model, cfg.fixed_heads, False)
     for _ in range(max(cfg.local_epochs, 1)):
         last_loss = train_one_epoch(
             model, trainloader, optimizer, criterion, cfg.loss_w, device,
             proximal_mu=proximal_mu, global_params=global_params,
             max_grad_norm=cfg.max_grad_norm,
         )
+    _set_trainable(model, cfg.fixed_heads, True)  # the simulation reuses this model
 
     return {"train_loss": last_loss, "num-examples": len(trainloader.dataset)}
 
@@ -148,8 +167,9 @@ def _ddp_worker(rank, world_size, global_state, subset, cfg: RiqaConfig, proxima
     """
     device = D.local_device()
     set_amp(cfg.amp)  # the spawned process starts in full precision
-    model = dense121_mcs(n_class=cfg.n_classes, pretrained=False).to(device)
+    model = _general_worker_model(cfg).to(device)
     set_params(model, global_state)
+    _set_trainable(model, cfg.fixed_heads, False)
     global_params = (
         [p.detach().clone() for p in model.parameters()] if proximal_mu > 0 else None
     )
@@ -234,6 +254,10 @@ def build_model_attr(cfg: RiqaConfig) -> nn.Module:
     vector) but updates only the heads it has labels for; masked aggregation
     reconciles the rest on the server.
     """
+    if cfg.severity_decision:
+        return dense121_mcs_severity(
+            n_class=cfg.n_classes, attributes=ATTRIBUTES, causes=DECISION_ATTRIBUTES,
+            pretrained=cfg.pretrained)
     return dense121_mcs_attr(
         n_class=cfg.n_classes, attributes=ATTRIBUTES, pretrained=cfg.pretrained)
 
@@ -313,6 +337,7 @@ def local_train_attr(model, trainloader, cfg: RiqaConfig, device, proximal_mu: f
                 model, trainloader, optimizer, device, present,
                 proximal_mu=proximal_mu, global_params=global_params,
                 max_grad_norm=cfg.max_grad_norm, freeze_bn=frozen,
+                severity=cfg.severity_decision, graded=cfg.dataset in ORDINAL_DATASETS,
             )
     finally:
         for p in shared:  # the simulation reuses this model for the quality client
@@ -327,6 +352,7 @@ def local_train_attr(model, trainloader, cfg: RiqaConfig, device, proximal_mu: f
 def local_evaluate_attr(model, testloader, cfg: RiqaConfig, device) -> Dict:
     """Per-attribute accuracy / F1 for this client's annotated attributes."""
     model.to(device)
-    out = evaluate_attr(model, testloader, device, attributes_for(cfg.dataset))
+    graded = cfg.severity_decision and cfg.dataset in ORDINAL_DATASETS
+    out = evaluate_attr(model, testloader, device, attributes_for(cfg.dataset), graded=graded)
     out["num-examples"] = len(testloader.dataset)
     return out
