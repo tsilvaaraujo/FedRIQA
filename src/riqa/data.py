@@ -146,17 +146,20 @@ class AttributeDataset(_ColourSpaceDataset):
     Each item is a dict with the three colour-space views plus, in the canonical
     :data:`riqa.taxonomy.ATTRIBUTES` order, the problem flags (``attr``, ``1 =
     problem``) and a presence mask (``attr_mask``, ``1`` where this dataset
-    annotates the attribute). ``general``/``general_valid`` carry the optional
+    annotates the attribute); ``attr_mild`` also flags the mild problems of a graded
+    dataset. ``general``/``general_valid`` carry the optional
     Good/Usable/Reject label; these datasets annotate attributes only, so
     ``general_valid`` is 0 and the general head is skipped for them. ``overall`` is
     the dataset's own binary quality verdict (``1 = adequate``, NaN when absent).
     """
 
     def __init__(self, image_paths, attr_targets, dataset, general_labels=None,
-                 transform1=None, transform2=None, n_class=3, overall=None):
+                 transform1=None, transform2=None, n_class=3, overall=None,
+                 mild_targets=None):
         super().__init__(transform1, transform2)
         self.image_names = image_paths
         self.attr_targets = attr_targets
+        self.mild_targets = attr_targets if mild_targets is None else mild_targets
         self.dataset = dataset
         self.general_labels = general_labels
         self.overall = overall
@@ -164,12 +167,15 @@ class AttributeDataset(_ColourSpaceDataset):
         present = set(tax.attributes_for(dataset))
         self.attr_mask = torch.tensor([1.0 if a in present else 0.0 for a in tax.ATTRIBUTES])
 
+    @staticmethod
+    def _flags(targets):
+        flags = torch.zeros(len(tax.ATTRIBUTES))
+        for name, value in targets.items():
+            flags[tax.attribute_index(name)] = float(value)
+        return flags
+
     def __getitem__(self, index):
         rgb, hsv, lab = self._views(self.image_names[index])
-
-        attr = torch.zeros(len(tax.ATTRIBUTES))
-        for name, value in self.attr_targets[index].items():
-            attr[tax.attribute_index(name)] = float(value)
 
         label = self.general_labels[index] if self.general_labels is not None else None
         if label is not None:
@@ -182,7 +188,9 @@ class AttributeDataset(_ColourSpaceDataset):
         return {
             "rgb": rgb, "hsv": hsv, "lab": lab,
             "general": general, "general_valid": general_valid,
-            "attr": attr, "attr_mask": self.attr_mask.clone(),
+            "attr": self._flags(self.attr_targets[index]),
+            "attr_mild": self._flags(self.mild_targets[index]),
+            "attr_mask": self.attr_mask.clone(),
             "overall": torch.tensor(float("nan") if self.overall is None else self.overall[index]),
         }
 
@@ -191,7 +199,7 @@ class AttributeDataset(_ColourSpaceDataset):
 
 
 def deepdrid_rows(frame: pd.DataFrame, image_dir: str, id_column: str = "image_id"):
-    """Resolve DeepDRiD rows to (image_paths, attr_targets, overall) with 1 = problem.
+    """Resolve DeepDRiD rows to (image_paths, attr_targets, overall, mild_targets), 1 = problem.
 
     ``frame`` is a regular-fundus label table; its ordinal Clarity / Field
     definition / Artifact columns are binarised through :func:`riqa.taxonomy.to_problem`.
@@ -200,7 +208,7 @@ def deepdrid_rows(frame: pd.DataFrame, image_dir: str, id_column: str = "image_i
     """
     attrs = tax.attributes_for("DeepDRiD")
     columns = tax.SOURCE_COLUMNS["DeepDRiD"]
-    image_paths, attr_targets, overall, skipped = [], [], [], []
+    image_paths, attr_targets, overall, mild_targets, skipped = [], [], [], [], []
 
     for _, row in frame.iterrows():
         png_path = _resolve_png(image_dir, row[id_column])
@@ -209,19 +217,21 @@ def deepdrid_rows(frame: pd.DataFrame, image_dir: str, id_column: str = "image_i
             continue
         image_paths.append(png_path)
         attr_targets.append({a: tax.to_problem("DeepDRiD", a, row[columns[a]]) for a in attrs})
+        mild_targets.append({a: tax.to_mild_problem("DeepDRiD", a, row[columns[a]]) for a in attrs})
         overall.append(float(row.get(tax.OVERALL_COLUMNS["DeepDRiD"], float("nan"))))
 
     _report_skipped(skipped, "DeepDRiD frame")
-    return image_paths, attr_targets, overall
+    return image_paths, attr_targets, overall, mild_targets
 
 
 def load_deepdrid(csv_path: str, image_dir: str, transform1=None, transform2=None,
                   id_column: str = "image_id") -> AttributeDataset:
     """Build an ``AttributeDataset`` from a DeepDRiD regular-fundus label CSV."""
     frame = pd.read_csv(csv_path)
-    image_paths, attr_targets, overall = deepdrid_rows(frame, image_dir, id_column=id_column)
+    image_paths, attr_targets, overall, mild_targets = deepdrid_rows(frame, image_dir, id_column=id_column)
     return AttributeDataset(image_paths, attr_targets, "DeepDRiD",
-                            transform1=transform1, transform2=transform2, overall=overall)
+                            transform1=transform1, transform2=transform2, overall=overall,
+                            mild_targets=mild_targets)
 
 
 def mshf_rows(frames, image_dir: str, name_column: str = "image name"):

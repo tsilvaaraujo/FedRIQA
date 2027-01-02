@@ -104,3 +104,37 @@ def test_multitask_loss_combines_general_and_attributes():
     assert torch.allclose(total, general + 0.5 * attr)
     total.backward()
     assert model.attr_heads["artifact"][0].weight.grad is not None
+
+
+def test_severity_decision_reads_the_class_off_the_worst_problem():
+    from riqa.model import severity_decision
+
+    yes, no = 30.0, -30.0
+    problem = torch.tensor([[no, no], [yes, no], [yes, yes]])
+    severe = torch.tensor([[yes, yes], [no, yes], [no, yes]])
+    assert torch.allclose(severity_decision(problem, severe), torch.eye(3), atol=1e-5)
+
+    problem, severe = torch.randn(50, 6), torch.randn(50, 6)
+    p, s = torch.sigmoid(problem), torch.sigmoid(severe)
+    good, reject = (1 - p).prod(dim=1), 1 - (1 - p * s).prod(dim=1)
+    expected = torch.stack((good, 1 - good - reject, reject), dim=1)
+    assert torch.allclose(severity_decision(problem, severe), expected, atol=1e-5)
+
+
+def test_severity_decision_gradient_survives_saturated_heads():
+    from riqa.model import severity_decision
+
+    for scale in (1.0, 20.0, 200.0):
+        problem = (torch.randn(200, 6) * scale).requires_grad_()
+        severe = (torch.randn(200, 6) * scale).requires_grad_()
+        labels = torch.eye(3)[torch.randint(0, 3, (200,))]
+        torch.nn.functional.binary_cross_entropy(
+            severity_decision(problem, severe), labels, reduction="sum").backward()
+        for grad in (problem.grad, severe.grad):
+            assert torch.isfinite(grad).all() and grad.abs().max() <= 2
+
+    certain = torch.full((1, 6), 40.0, requires_grad=True)
+    good = torch.tensor([[1.0, 0.0, 0.0]])
+    torch.nn.functional.binary_cross_entropy(
+        severity_decision(certain, torch.zeros(1, 6)), good).backward()
+    assert (certain.grad > 0.1).all()  # wrong and saturated, yet still pushed back

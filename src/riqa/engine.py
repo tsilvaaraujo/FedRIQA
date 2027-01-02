@@ -13,7 +13,7 @@ from sklearn.metrics import balanced_accuracy_score, f1_score, roc_auc_score
 
 from . import taxonomy as tax
 from .config import LABEL_IDX
-from .loss import good_over_reject, masked_attribute_loss, mcf_loss
+from .loss import good_over_reject, masked_attribute_loss, mcf_loss, severity_attribute_loss
 
 _AMP = {"enabled": False, "dtype": torch.bfloat16}
 
@@ -131,8 +131,8 @@ def _attr_views(batch, device):
     )
 
 
-def _attr_targets(batch, present: Sequence[str], device):
-    attr = batch["attr"].to(device, non_blocking=True)
+def _attr_targets(batch, present: Sequence[str], device, key: str = "attr"):
+    attr = batch[key].to(device, non_blocking=True)
     return {name: attr[:, tax.attribute_index(name)] for name in present}
 
 
@@ -147,12 +147,15 @@ def train_one_epoch_attr(
     attr_criterion=None,
     max_grad_norm: float = 0.0,
     freeze_bn: bool = False,
+    severity: bool = False,
+    graded: bool = False,
 ) -> float:
     """One local epoch over the attribute heads in ``present`` (masked loss).
 
     An attribute-only client gives the general head no signal; the server
     reconciles those weights by masked aggregation. ``freeze_bn`` normalises
-    with the incoming BN statistics and leaves them untouched.
+    with the incoming BN statistics and leaves them untouched. ``severity`` trains the
+    severity model's heads, with severe targets when the dataset is ``graded``.
     """
     model.train(not freeze_bn)
     running = 0.0
@@ -165,7 +168,11 @@ def train_one_epoch_attr(
         with _autocast(device):
             *_, attr_out = model(img_a, img_b, img_c)
         attr_out = {name: value.float() for name, value in attr_out.items()}
-        loss = masked_attribute_loss(attr_out, targets, present, attr_criterion)
+        if severity:
+            mild = _attr_targets(batch, present, device, key="attr_mild")
+            loss = severity_attribute_loss(attr_out, mild, targets, graded)
+        else:
+            loss = masked_attribute_loss(attr_out, targets, present, attr_criterion)
         loss.backward()
         if proximal_mu > 0 and global_params is not None:
             _add_proximal_grad(model, global_params, proximal_mu)
@@ -179,17 +186,23 @@ def train_one_epoch_attr(
 
 
 @torch.no_grad()
-def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, float]:
+def evaluate_attr(model, loader, device, present: Sequence[str], graded: bool = False) -> Dict[str, float]:
     """Per-attribute AUROC, balanced accuracy, accuracy and F1, plus their macros.
 
     AUROC is threshold-free (the head's probability) and is reported only where the
     test set holds both classes for that attribute; the macros average over the
     attributes that have each metric. ``overall/auroc`` scores the general head's
     Good-over-Reject odds against the dataset's own overall verdict.
+
+    With ``graded`` (the severity model on a graded dataset) those metrics score the
+    severe problems, which is what the plain heads learn there, and
+    ``attr/{attribute}/mild_auroc`` scores problems of any severity.
     """
     model.eval()
     probs = {a: [] for a in present}
     gts = {a: [] for a in present}
+    mild_probs = {a: [] for a in present}
+    mild_gts = {a: [] for a in present}
     odds, verdicts = [], []
     for batch in loader:
         img_a, img_b, img_c = _attr_views(batch, device)
@@ -199,7 +212,12 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
         verdicts.append(batch["overall"])
         attr = batch["attr"]
         for a in present:
-            probs[a].append(attr_out[a].view(-1).float().cpu())
+            prob = attr_out[a].view(-1).float().cpu()
+            if graded:
+                mild_probs[a].append(prob)
+                mild_gts[a].append(batch["attr_mild"][:, tax.attribute_index(a)])
+                prob = prob * attr_out[tax.severe_head(a)].view(-1).float().cpu()
+            probs[a].append(prob)
             gts[a].append(attr[:, tax.attribute_index(a)].cpu())
 
     out: Dict[str, float] = {}
@@ -218,6 +236,10 @@ def evaluate_attr(model, loader, device, present: Sequence[str]) -> Dict[str, fl
         if len(np.unique(true)) == 2 and np.isfinite(score).all():
             out[f"attr/{a}/auroc"] = float(roc_auc_score(true, score))
             aurocs.append(out[f"attr/{a}/auroc"])
+        if graded:
+            score, true = torch.cat(mild_probs[a]).numpy(), torch.cat(mild_gts[a]).numpy()
+            if len(np.unique(true)) == 2 and np.isfinite(score).all():
+                out[f"attr/{a}/mild_auroc"] = float(roc_auc_score(true, score))
     if odds:
         score, true = torch.cat(odds).numpy(), torch.cat(verdicts).numpy()
         rated = np.isfinite(true)
@@ -247,7 +269,8 @@ def evaluate_fidelity(model, loader, device, attributes: Sequence[str], reject_i
     ``reject_auroc``: how well the highest attribute probability separates the images it
     rejects from those it calls Good, free of the threshold.
     ``fire_rate/{attribute}/{class}``: how often each head flags the images of each
-    predicted class, which exposes a head that always or never fires.
+    predicted class, which exposes a head that always or never fires. The severity
+    model's ``other`` cause gets a rate too, but names no reason, so nothing else counts it.
     """
     attributes = list(attributes)
     if not attributes:
@@ -261,13 +284,15 @@ def evaluate_fidelity(model, loader, device, attributes: Sequence[str], reject_i
         with _autocast(device):
             outputs = model(img_a, img_b, img_c)
         decisions.append(outputs[4].argmax(dim=1).cpu())
-        scores.append(torch.stack([outputs[-1][a].view(-1).float().cpu() for a in attributes], dim=1))
+        heads = attributes + [tax.OTHER] * (tax.OTHER in outputs[-1])
+        scores.append(torch.stack([outputs[-1][a].view(-1).float().cpu() for a in heads], dim=1))
     if not decisions:
         return {}
     decision = torch.cat(decisions).numpy()
     score = torch.cat(scores).numpy()
     fired = score >= threshold
-    flagged = fired.any(axis=1)
+    score = score[:, :len(attributes)]
+    flagged = fired[:, :len(attributes)].any(axis=1)
     good, reject = decision == good_index, decision == reject_index
 
     out: Dict[str, float] = {}
@@ -282,7 +307,7 @@ def evaluate_fidelity(model, loader, device, attributes: Sequence[str], reject_i
     for index, label in enumerate(LABEL_IDX):
         predicted = decision == index
         if predicted.any():
-            for i, name in enumerate(attributes):
+            for i, name in enumerate(heads):
                 out[f"fidelity/fire_rate/{name}/{label.lower()}"] = float(fired[predicted, i].mean())
     return out
 

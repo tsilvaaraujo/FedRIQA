@@ -65,6 +65,12 @@ class RiqaConfig:
     # one site's image statistics never normalise another's. The BN weights are still
     # aggregated, and training is unaffected (it normalises by batch).
     local_bn_stats: bool = False
+    # Read Good / Usable / Reject off the severity of the attribute problems (none,
+    # mild, severe) instead of a black-box head.
+    severity_decision: bool = False
+    # Attribute heads a general client uses but does not update, since another client
+    # has labels for them; ``run_federation`` fills it in.
+    fixed_heads: List[str] = field(default_factory=list)
     attr_train_labels: Optional[str] = None       # DeepDRiD CSV or MSHF xlsx
     attr_train_images_dir: Optional[str] = None
     attr_test_labels: Optional[str] = None

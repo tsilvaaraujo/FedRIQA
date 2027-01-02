@@ -10,6 +10,8 @@ from typing import Dict, Mapping, Sequence
 import numpy as np
 import torch
 
+from .taxonomy import severe_head
+
 
 class ImageWeightedBCE(torch.nn.Module):
     """BCE where each image counts by the weight of its true class.
@@ -73,6 +75,26 @@ def masked_attribute_loss(
         tgt = targets[name].view(-1).to(pred.dtype)
         total = total + criterion(pred, tgt)
     return total / len(usable)
+
+
+def severity_attribute_loss(
+    attr_outputs: Mapping[str, torch.Tensor],
+    mild: Mapping[str, torch.Tensor],
+    severe: Mapping[str, torch.Tensor],
+    graded: bool,
+) -> torch.Tensor:
+    """Attribute loss for the severity model: is there a problem, and is it severe.
+
+    Severity is learned only from images that have the problem, and only on a
+    ``graded`` dataset: a binary one says nothing about it.
+    """
+    loss = masked_attribute_loss(attr_outputs, mild, list(mild))
+    if graded:
+        for name, present in mild.items():
+            per_image = torch.nn.functional.binary_cross_entropy(
+                attr_outputs[severe_head(name)].view(-1), severe[name], reduction="none")
+            loss = loss + (per_image * present).sum() / present.sum().clamp(min=1) / len(mild)
+    return loss
 
 
 def good_over_reject(head: torch.Tensor, eps: float = 1e-6) -> torch.Tensor:

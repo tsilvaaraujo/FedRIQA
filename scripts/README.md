@@ -98,6 +98,9 @@ quality clients alone train the backbone and its BN statistics. `LOCAL_BN_STATS=
 evaluates each client with its own BN running statistics, tagged `_localbn`. Training
 is unaffected, so the record also holds the usual aggregated-statistics test metrics
 under `shared_bn/`, and no separate default run is needed to compare the two.
+`SEVERITY_DECISION=1` decides quality from the attribute problems (none is Good, a mild
+one Usable, a severe one Reject), tagged `_sev`. Run it with `ABLATION=none` and
+`ABLATION=no-attr`: only the difference between them is owed to the attribute clients.
 
 Training-recipe knobs for the federated runs: `CLASS_WEIGHTED=1` weights each
 image in the quality loss by its class's inverse training frequency, so the rare Usable
