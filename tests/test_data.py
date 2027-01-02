@@ -1,7 +1,9 @@
+import os
+
 import numpy as np
 
 from riqa import transforms as T
-from riqa.data import iid_partition, load_split, train_val_split
+from riqa.data import iid_partition, load_split, patient_split, train_val_split
 
 
 def test_load_split_shapes(cfg):
@@ -51,3 +53,23 @@ def test_train_val_split_stratified_keeps_each_class():
 def test_train_val_split_zero_frac_holds_nothing_out():
     tr, va = train_val_split(8, val_frac=0.0, seed=0)
     assert len(va) == 0 and len(tr) == 8
+
+
+def test_patient_split_keeps_every_patient_on_one_side():
+    eyes = [f"img/{p}_{side}.png" for p in range(40) for side in ("left", "right")]
+    visits = [f"img/{p}_{view}.png" for p in range(100, 120) for view in ("l1", "l2", "r1", "r2")]
+    names = eyes + visits
+    quality = [i % 3 for i in range(len(names))]
+    tr, va = patient_split(names, val_frac=0.2, seed=0, stratify=quality)
+
+    def patients(rows):
+        return {os.path.basename(names[i]).split("_")[0] for i in rows}
+
+    assert sorted(tr.tolist() + va.tolist()) == list(range(len(names)))
+    assert len(patients(va)) == 12 and patients(tr).isdisjoint(patients(va))
+
+
+def test_patient_split_without_identities_is_the_image_split():
+    names = [f"Local1-{i}.png" for i in range(30)]
+    for got, expected in zip(patient_split(names, 0.2, seed=3), train_val_split(30, 0.2, seed=3)):
+        assert np.array_equal(got, expected)

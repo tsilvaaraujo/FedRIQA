@@ -12,6 +12,7 @@ to the canonical attributes and the ``1 = problem`` convention via
 :mod:`riqa.taxonomy`.
 """
 import os
+import re
 
 import numpy as np
 import pandas as pd
@@ -312,3 +313,29 @@ def train_val_split(num_rows: int, val_frac: float, seed: int = 0, stratify=None
         val_idx.extend(members[:n_val])
         train_idx.extend(members[n_val:])
     return np.sort(np.array(train_idx, dtype=int)), np.sort(np.array(val_idx, dtype=int))
+
+
+def patient_id(image_path: str) -> str:
+    """The patient in an EyeQ (``10009_left``) or DeepDRiD (``1_l2``) file name.
+
+    Any other name (MSHF publishes no patient identity) is returned whole, so each
+    image counts as its own patient.
+    """
+    stem = os.path.splitext(os.path.basename(image_path))[0]
+    return re.sub(r"_(left|right|[lr]\d+)$", "", stem)
+
+
+def patient_split(image_paths, val_frac: float, seed: int = 0, stratify=None):
+    """:func:`train_val_split` over patients, so nobody has images on both sides.
+
+    Fellow eyes usually share a quality class, so splitting them apart inflates the
+    held-out metrics. A patient is stratified by their worst image.
+    """
+    patient_of, patients = pd.factorize(np.array([patient_id(p) for p in image_paths], dtype=object))
+    worst = None
+    if stratify is not None:
+        worst = np.zeros(len(patients), dtype=int)
+        np.maximum.at(worst, patient_of, np.asarray(stratify, dtype=int))
+    _, held_out = train_val_split(len(patients), val_frac, seed, stratify=worst)
+    in_val = np.isin(patient_of, held_out)
+    return np.flatnonzero(~in_val), np.flatnonzero(in_val)
